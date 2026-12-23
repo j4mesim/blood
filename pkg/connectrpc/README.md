@@ -3,32 +3,44 @@
 > [!WARNING]
 > **Early pre-alpha and unaudited. Do not use it in production.** APIs will change.
 
-`connectrpc` makes and serves [Connect](https://connectrpc.com/docs/protocol) RPC calls over HTTP. The server side is a function you call from an ordinary `http.App`; the client side is a function over any `http.Client`. Both move message bytes, so your code encodes and decodes the messages, for example with `bproto`'s generated types.
+`connectrpc` makes and serves [Connect](https://connectrpc.com/docs/protocol) RPC calls over HTTP. `bproto --connect` generates a typed client and server for each service in a schema, and this package is what they run on.
 
-It covers unary calls with binary Protobuf. Streaming, JSON messages, compression, GET requests and generated clients aren't supported yet.
+It covers unary calls with binary Protobuf. Streaming, JSON messages, compression and GET requests aren't supported yet; the generated file names each streaming method it leaves out.
+
+## Generate
+
+```sh
+blood build bproto.main -o target/bproto
+target/bproto generate --connect --proto-path schema --out src/generated acme/v1/pet.proto
+```
+
+This writes the messages to `pet.pb.blood` and the services to `pet.connect.blood`, whose namespace is the schema's package plus `.connect`. Generated code depends on `connectrpc`, `http` and `proto`.
 
 ## Server
 
+Each service in the schema is a Blood `service` to write a layer of. The layer declares what its methods need, such as a database, so handlers can use it.
+
 ```blood
-priv layer PetApp: http.App needs { std.sys.Clock } {
+layer Pets: acme.v1.connect.PetService {
+    fn get_pet(mut call: connectrpc.ServerCall, request: acme.v1.GetPetRequest) -> acme.v1.GetPetResponse fails { connectrpc.Error } {
+        if request.id == 0 { fail connectrpc.Error.new(.NotFound, "no such pet") }
+        acme.v1.GetPetResponse { name: "Rex" }
+    }
+}
+
+layer PetApp: http.App needs { acme.v1.connect.PetService, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        b.add(.Post, "/acme.v1.PetService/GetPet", 0)?
+        let _ = acme.v1.connect.add_pet_service_routes(mut b, 0)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
         if http.unmatched_response(req) is .Some(res) { return res }
-        connectrpc.serve_unary(req, connectrpc.ServerOptions {}, { call, body => try get_pet(mut call, body) })
+        acme.v1.connect.serve_pet_service(req) ?? http.Response.status(404)
     }
-}
-
-priv fn get_pet(mut call: connectrpc.ServerCall, body: [u8]) -> Vec<u8> fails { connectrpc.Error } {
-    let req = try { acme.v1.GetPetRequest.decode(body, proto.Options {})? } catch {
-        _ => fail connectrpc.Error.new(.InvalidArgument, "malformed request"),
-    }
-    if req.id == 0 { fail connectrpc.Error.new(.NotFound, "no such pet") }
-    acme.v1.GetPetResponse.encode(acme.v1.GetPetResponse { name: "Rex" })
 }
 ```
+
+`add_pet_service_routes` returns the next free route id, for the next service or your own routes. `serve_pet_service` returns `None` for a request to anything else.
 
 - **Metadata.** Read `call.request_headers`; write `call.response_headers` and `call.response_trailers`. Both are sent whether the handler returns or fails.
 - **Timeouts.** A handler runs to completion on the server's thread. If the client's timeout has passed by then, the client gets `deadline_exceeded` instead of the result. Between slow steps, `call.check_deadline()?` stops early.
@@ -37,15 +49,21 @@ priv fn get_pet(mut call: connectrpc.ServerCall, body: [u8]) -> Vec<u8> fails { 
 ## Client
 
 ```blood
-let options = connectrpc.CallOptions { timeout_ms: .Some(2_000) }
-let reply = connectrpc.unary("https://api.example.com", "acme.v1.PetService/GetPet", move message, options)?
-let pet = acme.v1.GetPetResponse.decode(reply.message, proto.Options {})?
+let pets = acme.v1.connect.PetServiceClient { base_url: "https://api.example.com" }
+let reply = pets.get_pet(acme.v1.GetPetRequest { id: 7 }, connectrpc.CallOptions { timeout_ms: .Some(2_000) })?
+let name = reply.message.name
 ```
+
+The options may be left out. `reply` also has the response's `headers` and `trailers`.
 
 A failed call raises `connectrpc.CallFailure`: an `error` with a code, message and details, plus any response headers and trailers. When a proxy or another server answers instead, the code comes from the HTTP status.
 
 - **Cancelling.** Cancelling the enclosing task scope ends the call with `Canceled`.
 - **No timeout.** Without `timeout_ms`, `http.ClientTimeout`'s defaults still end a stalled call.
+
+## Without generated code
+
+`connectrpc.serve_unary` and `connectrpc.unary` are what the generated code calls. They take and return message bytes, and the procedure's name is yours to spell.
 
 ## Binary metadata
 

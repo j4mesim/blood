@@ -13,6 +13,9 @@ no file I/O: CLI handling, import loading from disk, and output writes live in
 - **`<stem>.grpc.blood`** (`generate/grpc.blood`): optional typed gRPC sidecars for files declaring
   services (client, call/stream handles, server trait, and `grpc.ServerHandler` dispatcher calling
   [`pkg/grpc`](../../grpc/README.md)). Message-only files emit no sidecar.
+- **`<stem>.connect.blood`** (`generate/connect.blood`): optional typed Connect sidecars for files
+  declaring services (client, `service` to implement, route registration and dispatch calling
+  [`pkg/connectrpc`](../../connectrpc/README.md)), in the namespace `<package>.connect`.
 - **`bproto.manifest`** (`render_manifest`): sorted tab-separated rows of `source_sha256`,
   `source_path`, and `output_path`.
 
@@ -29,7 +32,8 @@ no file I/O: CLI handling, import loading from disk, and output writes live in
 - **Lockfile & breaking checks (`lock.blood`, `breaking.blood`):** `build_lock`, `render_lock`, `parse_lock` (SHA-256-sealed canonical `proto.lock`), and `check_breaking` / `render_breaking` across `WIRE`, `WIRE_JSON`, `PACKAGE`, and `FILE` tiers.
 - **Emission (`generate/generate.blood`, `generate/grpc.blood`):** `generate_content`, `generate_file`,
   `generate_all`, `generate_selected`, `render_manifest`; gRPC sidecars use `generate_grpc_content`,
-  `generate_grpc_file`, `generate_all_grpc`, `generate_selected_grpc`. `render_diagnostics`
+  `generate_grpc_file`, `generate_all_grpc`, `generate_selected_grpc`; `add_connect_sidecars` adds the Connect ones to
+  either's output. `render_diagnostics`
   (`model.blood`) formats `SchemaResult.diagnostics`.
 
 ## Limits
@@ -41,5 +45,5 @@ A schema holds at most `MAX_SCHEMA_FILES` (8,192) files and nests messages at mo
 
 - CLI flags, exit codes, and path/manifest safety: [`apps/bproto/README.md`](../../../apps/bproto/README.md)
 - Wire codecs and decoding limits: [`pkg/proto/README.md`](../README.md)
-- Tests (`proto_gen_tests.blood`, `generate_grpc_tests.blood`, `descriptor_tests.blood`,
+- Tests (`proto_gen_tests.blood`, `generate_grpc_tests.blood`, `generate_connect_tests.blood`, `descriptor_tests.blood`,
   `diag_tests.blood`): run `blood test pkg/proto/gen/`.

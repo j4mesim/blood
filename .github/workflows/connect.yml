@@ -1,6 +1,6 @@
 name: Connect
 
-# Checks pkg/connectrpc: its tests, longer fuzzing, Connect's own conformance suite, and that the
+# Checks pkg/connectrpc and the code `bproto --connect` generates for it: their tests, longer fuzzing, Connect's own conformance suite, and that the
 # tests notice deliberate bugs. The compiler and the suite are pinned releases.
 on:
   pull_request:
@@ -8,6 +8,7 @@ on:
       - "pkg/connectrpc/**"
       - "pkg/http/**"
       - "pkg/proto/**"
+      - "apps/bproto/**"
       - ".github/workflows/connect.yml"
   workflow_dispatch:
 
@@ -48,8 +49,10 @@ jobs:
         run: |
           mkdir -p "$WS/pkg"
           cp -R std "$WS/std"
-          for package in connectrpc http proto quic schedule tls verify; do cp -R "pkg/$package" "$WS/pkg/$package"; done
-          echo 'Workspace { members: ["std", "pkg/**"] }' > "$WS/workspace.blood"
+          for package in connectrpc grpc http proto quic schedule tls verify; do cp -R "pkg/$package" "$WS/pkg/$package"; done
+          mkdir "$WS/apps"
+          cp -R apps/bproto "$WS/apps/bproto"
+          echo 'Workspace { members: ["std", "pkg/**", "apps/**"] }' > "$WS/workspace.blood"
           cd "$WS"
           blood load .
       - name: Install the conformance suite
@@ -62,7 +65,7 @@ jobs:
       - name: Check and lint
         working-directory: ${{ env.WS }}
         run: |
-          blood check pkg/connectrpc/ pkg/connectrpc/conformance/ pkg/connectrpc/mutants/
+          blood check pkg/connectrpc/ pkg/connectrpc/conformance/ pkg/connectrpc/mutants/ pkg/proto/gen/ apps/bproto/
           blood lint pkg/connectrpc/
       - name: Test
         working-directory: ${{ env.WS }}
@@ -70,6 +73,9 @@ jobs:
           blood test pkg/connectrpc/
           blood test pkg/connectrpc/ --asan
           blood test pkg/connectrpc/ --ubsan
+          blood test pkg/proto/gen/
+          blood test apps/bproto/
+          blood build bproto.main -o target/bproto
       - name: Use it from another repository
         # Names can clash there that don't in this workspace: `connect` did, with `http.connect`.
         # A user has the released `std`, so the package goes on top of the release, not of `dev`.
@@ -91,6 +97,7 @@ jobs:
               deps: [
                   Dep { name: "connectrpc", source: $source, path: "pkg/connectrpc" }, $caps }
                   Dep { name: "http", source: $source, path: "pkg/http" }, $caps }
+                  Dep { name: "proto", source: $source, path: "pkg/proto" }, caps: [] }
               ]
               grants: [
                   Grant { via: ["http", "schedule"], caps: [.Clock] }
@@ -99,10 +106,24 @@ jobs:
               ]
           }
           END
+          mkdir schema
+          cat > schema/pet.proto <<'END'
+          syntax = "proto3";
+          package acme.v1;
+          message Pet { string name = 1; }
+          service PetService { rpc GetPet(Pet) returns (Pet); }
+          END
+          "$WS/target/bproto" generate --connect --proto-path schema --out src/generated pet.proto
           cat > src/consumer.blood <<'END'
           namespace consumer
-          pub fn answer(req: http.Request) -> http.Response needs { std.sys.Clock } {
-              connectrpc.serve_unary(req, connectrpc.ServerOptions {}, { _call, body => .Ok(body.to_vec()) })
+          pub layer Pets: acme.v1.connect.PetService {
+              fn get_pet(mut _call: connectrpc.ServerCall, request: acme.v1.Pet) -> acme.v1.Pet fails { connectrpc.Error } { request.clone() }
+          }
+          pub fn answer(req: http.Request) -> Option<http.Response> needs { acme.v1.connect.PetService, std.sys.Clock } {
+              acme.v1.connect.serve_pet_service(req)
+          }
+          pub fn ask() -> str needs { http.Client } fails { connectrpc.CallFailure } {
+              acme.v1.connect.PetServiceClient { base_url: "https://a.test" }.get_pet(acme.v1.Pet {})?.message.name
           }
           END
           blood pkg lock

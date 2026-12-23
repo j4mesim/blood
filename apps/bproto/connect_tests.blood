@@ -1,0 +1,132 @@
+/// Runs the checked-in `.connect.blood` sidecars, and `bproto --connect` itself.
+namespace bproto;
+
+priv layer Bank: ledger.v1.connect.Ledger {
+    fn ping(mut call: connectrpc.ServerCall, request: ledger.v1.Entry) -> ledger.v1.Entry fails { connectrpc.Error } {
+        if request.id == 0 { fail connectrpc.Error.new(.NotFound, "no entry") }
+        call.response_trailers.append("x-cost", "1") ?? ()
+        ledger.v1.Entry { id: request.id + 1, label: "pong ${request.label}" }
+    }
+}
+
+priv layer Tagger: transport.v1.connect.Routing {
+    fn tag(mut _call: connectrpc.ServerCall, request: transport.v1.Route) -> warehouse.common.Tag fails { connectrpc.Error } {
+        request.tag.clone() ?? warehouse.common.Tag {}
+    }
+}
+
+priv layer Both: http.App needs { ledger.v1.connect.Ledger, transport.v1.connect.Routing, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let next = ledger.v1.connect.add_ledger_routes(mut b, 0)?
+        b.push_prefix("/api")?
+        let _ = transport.v1.connect.add_routing_routes(mut b, next)?
+        let _ = b.pop_prefix()
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if ledger.v1.connect.serve_ledger(req) is .Some(res) { return res }
+        // Without a check for unmatched requests, to show that the generated code makes its own.
+        transport.v1.connect.serve_routing(req) ?? http.Response.status(404)
+    }
+}
+
+/// What `Both` answers to `body`, as the response a client would get.
+priv fn answer(path: str, body: [u8]) -> http.ClientStubConfig needs { http.App } fails { http.InvalidHeader } {
+    let res = http.call(.Post, path, "content-type: application/proto\r\n", std.text.from_utf8_lossy(body))
+    let headers = http.ClientHeaders.new()
+    headers.append("content-type", res.content_type)?
+    if res.header("trailer-x-cost") is .Some(cost) { headers.append("trailer-x-cost", cost)? }
+    http.ClientStubConfig.empty().with_route(
+        http.StubRoute.ok(.Post, .Exact { path: path.clone() }, res.status, move headers, res.body.as_bytes().to_vec()),
+    )
+}
+
+test "a generated client and server understand each other" {
+    provide { std.sys.Clock.Test, Bank, Tagger, Both } {
+        let asked = ledger.v1.Entry { id: 7, label: "hi" }
+        let sent = ledger.v1.Entry.encode(asked)
+        provide { http.Client.Stub(answer("/ledger.v1.Ledger/Ping", sent)?) } {
+            let client = ledger.v1.connect.LedgerClient { base_url: "https://a.test" }
+            let reply = client.ping(asked)?
+            assert reply.message.id == 8
+            assert reply.message.label == "pong hi"
+            assert reply.trailers.get("x-cost") == .Some("1")
+            let requests = http.ClientStubCtrl.requests()
+            assert requests[0].url == "https://a.test/ledger.v1.Ledger/Ping"
+            match requests[0].body {
+                .Bytes { data } => assert data == sent,
+                _ => assert false,
+            }
+        }
+    }
+}
+
+test "a generated client fails with the server's error" {
+    provide { std.sys.Clock.Test, Bank, Tagger, Both } {
+        provide { http.Client.Stub(answer("/ledger.v1.Ledger/Ping", [])?) } {
+            let client = ledger.v1.connect.LedgerClient { base_url: "https://a.test" }
+            match (try client.ping(ledger.v1.Entry {})) {
+                .Ok(_) => assert false,
+                .Err(e) => assert e.error == connectrpc.Error.new(.NotFound, "no entry"),
+            }
+        }
+    }
+}
+
+test "two services share an app, and one may have a prefix" {
+    provide { std.sys.Clock.Test, Bank, Tagger, Both } {
+        let route = transport.v1.Route { id: "r", tag: .Some(warehouse.common.Tag {}) }
+        provide { http.Client.Stub(answer("/api/transport.v1.Routing/Tag", transport.v1.Route.encode(route))?) } {
+            let client = transport.v1.connect.RoutingClient { base_url: "https://a.test/api" }
+            assert client.tag(route)?.message == warehouse.common.Tag {}
+        }
+        let proto_type = "content-type: application/proto\r\n"
+        assert http.call(.Post, "/transport.v1.Routing/Tag", proto_type).status == 404
+        assert http.call(.Post, "/ledger.v1.Ledger/Append", proto_type).status == 404
+        assert http.call(.Post, "/ledger.v1.Ledger/Ping", proto_type, "\u{1}").status == 400
+    }
+}
+
+priv fn run_connect(verb: str, extra: Vec<str>) -> Outcome needs { std.sys.Fs } {
+    let args: Vec<str> = [verb.clone(), "--connect", "--proto-path", "/proto", "--out", "/gen"]
+    for a in extra { args.push(a.clone()) }
+    run_op(args)
+}
+
+test "--connect owns its sidecars, with or without --grpc" {
+    provide { std.sys.MemFs } {
+        let service = "syntax = \"proto3\";\npackage p;\nmessage M {}\nservice S { rpc Go(M) returns (M); }\n"
+        prune_seed("/proto/a.proto", service)?
+        prune_seed("/proto/b.proto", PRUNE_PROTO_B)?
+        assert run_connect("generate", ["a.proto", "b.proto"]).code == 0
+        assert prune_read_text("/gen/a.connect.blood")?.contains("pub struct SClient")
+        assert !std.sys.Fs.exists("/gen/b.connect.blood")?
+        assert prune_read_text("/gen/bproto.manifest")?.contains("\ta.proto\ta.connect.blood\n")
+        assert run_connect("check", ["a.proto", "b.proto"]).code == 0
+        let without = run_op(["check", "--proto-path", "/proto", "--out", "/gen", "a.proto", "b.proto"])
+        assert without.code == 1
+        assert without.stderr.contains("re-run with --connect")
+        prune_seed("/gen/a.connect.blood", "edited\n")?
+        assert run_connect("check", ["a.proto", "b.proto"]).stderr.contains("a.connect.blood: outdated")
+        assert run_connect("generate", ["--prune", "b.proto"]).stderr.contains("hand-edited")
+    }
+    provide { std.sys.MemFs } {
+        prune_seed("/proto/a.proto", "syntax = \"proto3\";\npackage p;\nmessage M {}\nservice S { rpc Go(M) returns (M); }\n")?
+        prune_seed("/proto/b.proto", PRUNE_PROTO_B)?
+        assert run_op(["generate", "--connect", "--grpc", "--proto-path", "/proto", "--out", "/gen", "a.proto"]).code == 0
+        assert std.sys.Fs.exists("/gen/a.grpc.blood")?
+        assert run_op(["generate", "--prune", "--proto-path", "/proto", "--out", "/gen", "b.proto"]).code == 0
+        assert !std.sys.Fs.exists("/gen/a.connect.blood")?
+    }
+}
+
+test "--connect is refused where nothing is generated" {
+    provide { std.sys.MemFs } {
+        for command in ["lock --init", "export --out /o", "check --against l"] {
+            let args = std.text.split("${command} --connect a.proto", " ")
+            let out = run_op(args)
+            assert out.code == 2
+            assert out.stderr.contains("--connect")
+        }
+    }
+}

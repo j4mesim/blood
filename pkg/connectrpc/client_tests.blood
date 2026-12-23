@@ -10,7 +10,7 @@ priv fn reply_with(status: u16, headers: [(str, str)], body: str) -> http.Client
     )
 }
 
-priv fn call_echo(options: CallOptions = CallOptions {}) -> Reply needs { http.Client } fails { CallFailure } {
+priv fn call_echo(options: CallOptions = CallOptions {}) -> Reply<Vec<u8>> needs { http.Client } fails { CallFailure } {
     unary("https://api.example.test/", "test.v1.Echo/Echo", [1, 2], options)?
 }
 

@@ -21,17 +21,15 @@ priv fn manifest_mode_mismatch_msg(out_dir: str, rows: Vec<ManifestRow>, generat
     if rows.len() == 0 || !manifest_same_sources(rows, generated) {
         return .None
     }
-    let had_grpc: bool = for i in 0..rows.len() {
-        if rows[i].output.ends_with(".grpc.blood") { break true }
-    } else { false }
-    let want_grpc: bool = for i in 0..generated.len() {
-        if generated[i].output_path.ends_with(".grpc.blood") { break true }
-    } else { false }
-    if had_grpc && !want_grpc {
-        return .Some("bproto: output directory '${out_dir}' was generated with --grpc; re-run with --grpc")
-    }
-    if !had_grpc && want_grpc {
-        return .Some("bproto: output directory '${out_dir}' was generated without --grpc; re-run without --grpc")
+    for (suffix, flag) in [(".grpc.blood", "--grpc"), (".connect.blood", "--connect")] {
+        let had: bool = for r in rows { if r.output.ends_with(suffix) { break true } } else { false }
+        let want: bool = for g in generated { if g.output_path.ends_with(suffix) { break true } } else { false }
+        if had && !want {
+            return .Some("bproto: output directory '${out_dir}' was generated with ${flag}; re-run with ${flag}")
+        }
+        if !had && want {
+            return .Some("bproto: output directory '${out_dir}' was generated without ${flag}; re-run without ${flag}")
+        }
     }
     .None
 }
@@ -695,6 +693,7 @@ priv fn run_config(config: Config) needs { std.sys.Fs } fails { OpError } {
             }
         },
     }
+    if config.connect { proto.gen.add_connect_sidecars(schema, mut generated) }
     match config.command {
         .Generate => write_outputs(config.out_dir, config.proto_path, generated, input_paths, config.prune)?,
         .Check => check_outputs(config.out_dir, generated, input_paths)?,

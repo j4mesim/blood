@@ -1,4 +1,5 @@
-/// The conformance client: one `connectrpc.unary` call for each request the suite sends.
+/// The conformance client: one call through `bproto --connect`'s generated client for each request
+/// the suite sends.
 namespace connectrpc.conformance
 
 priv fn run_client() needs {
@@ -36,13 +37,8 @@ priv fn call(request: connectrpc.conformance.v1.ClientCompatRequest) -> connectr
         .Ok(reply) => {
             result.response_headers = from_headers(reply.headers)
             result.response_trailers = from_headers(reply.trailers)
-            match (try connectrpc.conformance.v1.UnaryResponse.decode(reply.message, proto.Options {})) {
-                .Ok(response) => {
-                    // An absent payload is still one response.
-                    result.payloads.push(response.payload ?? connectrpc.conformance.v1.ConformancePayload {})
-                },
-                .Err(e) => result.error = .Some(connectrpc.conformance.v1.Error { code: .Internal, message: .Some(std.text.show(e)) }),
-            }
+            // An absent payload is still one response.
+            result.payloads.push(reply.message ?? connectrpc.conformance.v1.ConformancePayload {})
         },
         .Err(e) => {
             result.response_headers = from_headers(e.headers)
@@ -55,14 +51,40 @@ priv fn call(request: connectrpc.conformance.v1.ClientCompatRequest) -> connectr
     .Response(result)
 }
 
+priv fn unreadable(e: proto.Error) -> connectrpc.CallFailure {
+    connectrpc.CallFailure { error: connectrpc.Error.new(.InvalidArgument, std.text.show(e)) }
+}
+
+/// Calls the generated method that `request` names.
+priv fn call_method(
+    request: connectrpc.conformance.v1.ClientCompatRequest,
+    options: connectrpc.CallOptions,
+) -> connectrpc.Reply<Option<connectrpc.conformance.v1.ConformancePayload>> needs { http.Client } fails { connectrpc.CallFailure } {
+    let client = connectrpc.conformance.v1.connect.ConformanceServiceClient { base_url: "http://${request.host}:${request.port}" }
+    let sent: [u8] = request.request_messages[0].value
+    match request.method ?? "" {
+        "Unary" => {
+            let message = try { connectrpc.conformance.v1.UnaryRequest.decode(sent, proto.Options {})? } catch { e => fail unreadable(e) }
+            let connectrpc.Reply { message: response, headers, trailers } = client.unary(message, options)?
+            connectrpc.Reply { message: response.payload, headers, trailers }
+        },
+        "IdempotentUnary" => {
+            let message = try { connectrpc.conformance.v1.IdempotentUnaryRequest.decode(sent, proto.Options {})? } catch { e => fail unreadable(e) }
+            let connectrpc.Reply { message: response, headers, trailers } = client.idempotent_unary(message, options)?
+            connectrpc.Reply { message: response.payload, headers, trailers }
+        },
+        _ => {
+            let connectrpc.Reply { headers, trailers, .. } = client.unimplemented(connectrpc.conformance.v1.UnimplementedRequest {}, options)?
+            connectrpc.Reply { message: .None, headers, trailers }
+        },
+    }
+}
+
 /// Makes the call, cancelling it part-way when the suite asks for that.
 priv fn send(
     request: connectrpc.conformance.v1.ClientCompatRequest,
     options: connectrpc.CallOptions,
-) -> Result<connectrpc.Reply, connectrpc.CallFailure> needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
-    let procedure = "${request.r#service ?? ""}/${request.method ?? ""}"
-    let base = "http://${request.host}:${request.port}"
-    let message = request.request_messages[0].value.clone()
+) -> Result<connectrpc.Reply<Option<connectrpc.conformance.v1.ConformancePayload>>, connectrpc.CallFailure> needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
     let cancel_ms: Option<u64> = match request.cancel {
         .Some(cancel) => match cancel.cancel_timing {
             .Some(.AfterCloseSendMs(ms)) => .Some(ms.to_u64()),
@@ -71,14 +93,14 @@ priv fn send(
         },
         .None => .None,
     }
-    let .Some(ms) = cancel_ms else { return try connectrpc.unary(base, procedure, move message, options) }
+    let .Some(ms) = cancel_ms else { return try call_method(request, options) }
     scope {
         let token = std.tasks.scope_token()
         let canceler = fork {
             std.sys.Clock.sleep(std.time.millis(ms.to_i64()))
             token.cancel()
         }
-        let result: Result<connectrpc.Reply, connectrpc.CallFailure> = try connectrpc.unary(base, procedure, move message, options)
+        let result: Result<connectrpc.Reply<Option<connectrpc.conformance.v1.ConformancePayload>>, connectrpc.CallFailure> = try call_method(request, options)
         let _ = std.tasks.Task.join_ok<()>(move canceler)
         result
     }

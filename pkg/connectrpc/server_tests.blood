@@ -6,6 +6,8 @@ priv layer EchoApp(limit: u64): http.App needs { std.sys.Clock } {
         b.add(.Post, "/test.v1.Echo/Echo", 0)?
         b.add(.Post, "/test.v1.Echo/Fail", 1)?
         b.add(.Post, "/test.v1.Echo/Slow", 2)?
+        // A router can send `serve_unary` more than POSTs.
+        b.add(.Put, "/test.v1.Echo/Echo", 3)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -47,6 +49,14 @@ test "a call returns the message, headers and prefixed trailers" {
         assert res.headers.contains("x-seen: a\r\nx-seen: b\r\n")
         assert res.headers.contains("trailer-x-cost: 1\r\ntrailer-x-cost: 2\r\n")
         assert post("Echo", PROTO, "").status == 200
+    }
+}
+
+test "only a POST is a call" {
+    provide { std.sys.Clock.Test, EchoApp(16) } {
+        let res = http.call(.Put, "/test.v1.Echo/Echo", PROTO, "hi")
+        assert res.status == 405
+        assert res.header("allow") == .Some("POST")
     }
 }
 

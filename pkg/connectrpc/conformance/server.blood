@@ -1,21 +1,32 @@
-/// The conformance service's unary methods, served by `connectrpc.serve_unary`.
+/// The conformance service's unary methods, served by `bproto --connect`'s generated code.
 namespace connectrpc.conformance
 
-priv const UNARY: u32 = 0
-priv const IDEMPOTENT: u32 = 1
-priv const UNIMPLEMENTED: u32 = 2
+priv layer Conformance: connectrpc.conformance.v1.connect.ConformanceService needs { std.sys.Clock } {
+    fn unary(mut call: connectrpc.ServerCall, request: connectrpc.conformance.v1.UnaryRequest) -> connectrpc.conformance.v1.UnaryResponse fails { connectrpc.Error } {
+        let echo = to_any("connectrpc.conformance.v1.UnaryRequest", connectrpc.conformance.v1.UnaryRequest.encode(request))
+        connectrpc.conformance.v1.UnaryResponse { payload: .Some(answer(mut call, echo, request.response_definition)?) }
+    }
 
-priv layer ConformanceApp(options: connectrpc.ServerOptions): http.App needs { std.sys.Clock } {
+    fn idempotent_unary(mut call: connectrpc.ServerCall, request: connectrpc.conformance.v1.IdempotentUnaryRequest) -> connectrpc.conformance.v1.IdempotentUnaryResponse fails { connectrpc.Error } {
+        let echo = to_any("connectrpc.conformance.v1.IdempotentUnaryRequest", connectrpc.conformance.v1.IdempotentUnaryRequest.encode(request))
+        connectrpc.conformance.v1.IdempotentUnaryResponse { payload: .Some(answer(mut call, echo, request.response_definition)?) }
+    }
+
+    fn unimplemented(mut _call: connectrpc.ServerCall, _request: connectrpc.conformance.v1.UnimplementedRequest) -> connectrpc.conformance.v1.UnimplementedResponse fails { connectrpc.Error } {
+        fail connectrpc.Error.new(.Unimplemented, "Unimplemented is not implemented")
+    }
+}
+
+priv layer ConformanceApp(options: connectrpc.ServerOptions): http.App needs {
+    connectrpc.conformance.v1.connect.ConformanceService, std.sys.Clock,
+} {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        b.add(.Post, "/connectrpc.conformance.v1.ConformanceService/Unary", UNARY)?
-        b.add(.Post, "/connectrpc.conformance.v1.ConformanceService/IdempotentUnary", IDEMPOTENT)?
-        b.add(.Post, "/connectrpc.conformance.v1.ConformanceService/Unimplemented", UNIMPLEMENTED)?
+        let _ = connectrpc.conformance.v1.connect.add_conformance_service_routes(mut b, 0)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
         if http.unmatched_response(req) is .Some(res) { return res }
-        let method = req.route_id()
-        connectrpc.serve_unary(req, options, { call, body => try answer(method, mut call, body) })
+        connectrpc.conformance.v1.connect.serve_conformance_service(req, options) ?? http.Response.status(404)
     }
 }
 
@@ -32,28 +43,22 @@ priv fn run_server() needs { std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.C
     defer std.sys.Net.close_quiet(move listener)
     let port = std.sys.Net.local_port(listener)?
     write_message(connectrpc.conformance.v1.ServerCompatResponse.encode(connectrpc.conformance.v1.ServerCompatResponse { host: "127.0.0.1", port: port.to_u32() }))?
-    provide { ConformanceApp(options) } {
+    provide { Conformance, ConformanceApp(options) } {
         let config = http.Config { max_body: 16_777_216 }
         http.serve_on(listener, http.ServeOptions { config }, { _ => .Continue })?
     }
 }
 
-/// Answers as the request's own `response_definition` asks, echoing what arrived.
-priv fn answer(method: u32, mut call: connectrpc.ServerCall, body: [u8]) -> Vec<u8> needs { std.sys.Clock } fails { connectrpc.Error } {
-    if method == UNIMPLEMENTED {
-        fail connectrpc.Error.new(.Unimplemented, "Unimplemented is not implemented")
-    }
-    let (type_name, definition) = try {
-        if method == UNARY {
-            ("connectrpc.conformance.v1.UnaryRequest", connectrpc.conformance.v1.UnaryRequest.decode(body, proto.Options {})?.response_definition)
-        } else {
-            ("connectrpc.conformance.v1.IdempotentUnaryRequest", connectrpc.conformance.v1.IdempotentUnaryRequest.decode(body, proto.Options {})?.response_definition)
-        }
-    } catch { e => fail connectrpc.Error.new(.InvalidArgument, std.text.show(e)) }
+/// Answers as the request's own `definition` asks, echoing what arrived.
+priv fn answer(
+    mut call: connectrpc.ServerCall,
+    move echo: google.protobuf.Any,
+    definition: Option<connectrpc.conformance.v1.UnaryResponseDefinition>,
+) -> connectrpc.conformance.v1.ConformancePayload needs { std.sys.Clock } fails { connectrpc.Error } {
     let info = connectrpc.conformance.v1.ConformancePayload_RequestInfo {
         request_headers: from_headers(call.request_headers),
         timeout_ms: match call.timeout_ms { .Some(ms) => .Some(ms.to_i64()), .None => .None },
-        requests: [to_any(type_name, body.to_vec())],
+        requests: [echo],
     }
     let data: Vec<u8> = []
     if definition is .Some(d) {
@@ -67,15 +72,13 @@ priv fn answer(method: u32, mut call: connectrpc.ServerCall, body: [u8]) -> Vec<
                     type_name: "connectrpc.conformance.v1.ConformancePayload.RequestInfo",
                     value: connectrpc.conformance.v1.ConformancePayload_RequestInfo.encode(info),
                 })
-                fail connectrpc.Error { code: to_code(e.code), message: e.message ?? "", details }
+                fail connectrpc.Error { code: to_code(e.code), message: e.message.clone() ?? "", details }
             },
             .Some(.ResponseData(bytes)) => data = bytes.clone(),
             .None => (),
         }
     }
-    let payload = connectrpc.conformance.v1.ConformancePayload { data, request_info: .Some(info) }
-    // Both response messages hold the payload in field 1.
-    connectrpc.conformance.v1.UnaryResponse.encode(connectrpc.conformance.v1.UnaryResponse { payload: .Some(payload) })
+    connectrpc.conformance.v1.ConformancePayload { data, request_info: .Some(info) }
 }
 
 /// Sleeps for `ms`, or until the call's deadline when that comes first.
