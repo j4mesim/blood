@@ -1,5 +1,5 @@
 /// Tests for `serve_unary` through an in-memory `http.App`.
-namespace connect
+namespace connectrpc
 
 priv layer EchoApp(limit: u64): http.App needs { std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {

@@ -1,5 +1,5 @@
 /// Connect errors and their JSON form.
-namespace connect
+namespace connectrpc
 
 /// A Protobuf message attached to an [[Error]]: its full name (`acme.v1.RetryInfo`) and its bytes.
 @derive(Eq, Show)
