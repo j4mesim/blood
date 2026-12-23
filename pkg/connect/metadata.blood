@@ -1,0 +1,49 @@
+/// What both sides share: header names, content types, timeouts and trailers.
+namespace connect
+
+/// The content type of a unary call that carries binary Protobuf.
+pub const CONTENT_TYPE_PROTO: str = "application/proto"
+
+priv const CONTENT_TYPE_JSON: str = "application/json"
+priv const PROTOCOL_VERSION: str = "1"
+priv const HEADER_VERSION: str = "connect-protocol-version"
+priv const HEADER_TIMEOUT: str = "connect-timeout-ms"
+priv const TRAILER_PREFIX: str = "trailer-"
+priv const MAX_TIMEOUT_DIGITS: u64 = 10
+priv const MAX_TIMEOUT_MS: u64 = 9_999_999_999
+priv const NS_PER_MS: u64 = 1_000_000
+
+/// Whether `content_type` names `media_type`, ignoring case and parameters such as `charset`.
+priv fn is_media_type(content_type: str, media_type: str) -> bool {
+    let end = std.text.find_byte_in(content_type, 0, content_type.len(), ';')
+    content_type[0..end].trim().eq_ignore_ascii_case(media_type)
+}
+
+/// The milliseconds in a `connect-timeout-ms` value: one to ten ASCII digits, nothing else.
+priv fn parse_timeout(value: str) -> Option<u64> {
+    if value.is_empty() || value.len() > MAX_TIMEOUT_DIGITS { return .None }
+    let ms: u64 = 0
+    for i in 0..value.len() {
+        let digit = value.byte(i)
+        if digit < '0' || digit > '9' { return .None }
+        ms = ms * 10 + (digit - '0').to_u64()
+    }
+    .Some(ms)
+}
+
+/// Splits response headers into `(headers, trailers)`: a unary response carries each trailer as a
+/// header whose name starts with `trailer-`.
+priv fn split_trailers(all: http.ClientHeaders) -> (http.ClientHeaders, http.ClientHeaders) fails { http.InvalidHeader } {
+    let headers = http.ClientHeaders.new()
+    let trailers = http.ClientHeaders.new()
+    let skip = TRAILER_PREFIX.len()
+    for h in all.entries() {
+        if h.name.len() > skip && h.name[0..skip].eq_ignore_ascii_case(TRAILER_PREFIX) {
+            let name = h.name[skip..h.name.len()].clone()
+            trailers.append_bytes(name, h.value)?
+        } else {
+            headers.append_bytes(h.name, h.value)?
+        }
+    }
+    (headers, trailers)
+}

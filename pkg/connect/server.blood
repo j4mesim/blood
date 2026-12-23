@@ -1,0 +1,135 @@
+/// Serving unary calls from an ordinary `http.App`.
+namespace connect
+
+/// Limits for [[serve_unary]].
+@derive(Copy)
+pub struct ServerOptions {
+    /// The largest request message, in bytes. Past it a call fails `ResourceExhausted`. Set the HTTP
+    /// server's `max_body` higher, or it answers a plain 413 first.
+    pub max_request_bytes: u64 = 4_194_304,
+}
+
+/// One unary call as its handler sees it: the request's metadata, and the metadata to answer with.
+/// The response metadata is sent whether the handler returns or fails.
+pub struct ServerCall {
+    pub request_headers: http.ClientHeaders,
+    /// The client's timeout, or `None` when it set none.
+    pub timeout_ms: Option<u64> = .None,
+    /// When the timeout passes, on `std.sys.Clock.now`'s scale.
+    pub deadline_ns: Option<u64> = .None,
+    pub response_headers: http.ClientHeaders = http.ClientHeaders.new(),
+    /// Trailers, named without the `trailer-` prefix.
+    pub response_trailers: http.ClientHeaders = http.ClientHeaders.new(),
+}
+
+/// Fails `DeadlineExceeded` once the client's timeout has passed. Handlers run to completion, so one
+/// that does several slow steps calls this between them.
+pub fn ServerCall.check_deadline(call: ServerCall) needs { std.sys.Clock } fails { Error } {
+    if call.deadline_ns is .Some(at) {
+        if std.sys.Clock.now() >= at { fail Error.new(.DeadlineExceeded, "deadline exceeded") }
+    }
+}
+
+/// Answers `req`, a POST to a procedure's route, with what `handler` returns for its message bytes.
+/// A failure becomes a Connect error. `handler` doesn't run when the request breaks the protocol, is
+/// too large, or arrives with no time left.
+pub fn serve_unary(
+    req: http.Request,
+    options: ServerOptions,
+    handler: |mut ServerCall, [u8]| -> Result<Vec<u8>, Error>,
+) -> http.Response needs { std.sys.Clock } {
+    let content_type = req.header("content-type") ?? ""
+    if !is_media_type(content_type, CONTENT_TYPE_PROTO) {
+        return http.Response.empty(415).with_header("Accept-Post", CONTENT_TYPE_PROTO)
+    }
+    let call = ServerCall { request_headers: request_headers(req) }
+    let result: Result<Vec<u8>, Error> = try {
+        accept(mut call, req.body_bytes(), options)?
+        let answer = handler(mut call, req.body_bytes())
+        call.check_deadline()?
+        move answer
+    } catch { e => .Err(e) }
+    let response = match move result {
+        .Ok(message) => http.Response.bytes(200, move message).with_content_type(CONTENT_TYPE_PROTO),
+        .Err(e) => error_response(e),
+    }
+    with_metadata(move response, call)
+}
+
+/// `e` as an HTTP response, for a failure found before [[serve_unary]], such as in middleware.
+pub fn error_response(e: Error) -> http.Response {
+    http.Response.text(e.code.http_status(), e.to_json()).with_content_type(CONTENT_TYPE_JSON)
+}
+
+/// Checks the protocol headers and the size, and starts the deadline.
+priv fn accept(mut call: ServerCall, body: [u8], options: ServerOptions) needs { std.sys.Clock } fails { Error } {
+    let version = call.request_headers.get(HEADER_VERSION) ?? PROTOCOL_VERSION
+    if version != PROTOCOL_VERSION {
+        fail Error.new(.InvalidArgument, "connect-protocol-version must be \"1\"")
+    }
+    let encoding = call.request_headers.get("content-encoding") ?? "identity"
+    if !encoding.eq_ignore_ascii_case("identity") {
+        fail Error.new(.Unimplemented, "unknown compression: supported encodings are identity")
+    }
+    if call.request_headers.get(HEADER_TIMEOUT) is .Some(value) {
+        match parse_timeout(value) {
+            .Some(ms) => {
+                call.timeout_ms = .Some(ms)
+                call.deadline_ns = .Some(std.sys.Clock.now() + ms * NS_PER_MS)
+            },
+            .None => fail Error.new(.InvalidArgument, "connect-timeout-ms must be 1 to 10 digits"),
+        }
+    }
+    call.check_deadline()?
+    if body.len() > options.max_request_bytes {
+        fail Error.new(.ResourceExhausted, "request message is larger than the server allows")
+    }
+}
+
+/// Every request header, in order. The HTTP parser has already checked each line.
+priv fn request_headers(req: http.Request) -> http.ClientHeaders {
+    let out = http.ClientHeaders.new()
+    let rx = req.rx.view_of()
+    let at = req.head.headers.off.to_u64()
+    let end = at + req.head.headers.len.to_u64()
+    while at < end {
+        let eol = line_end(rx, at, end)
+        let colon = at
+        while colon < eol && rx[colon] != ':' { colon += 1 }
+        if colon < eol {
+            let from = colon + 1
+            let to = eol
+            while from < to && is_space(rx[from]) { from += 1 }
+            while to > from && is_space(rx[to - 1]) { to -= 1 }
+            let name = std.text.from_utf8_lossy(rx[at..colon])
+            out.append_bytes(name, rx[from..to]) ?? ()
+        }
+        at = eol + 2
+    }
+    out
+}
+
+priv fn is_space(b: u8) -> bool { b == ' ' || b == '\t' }
+
+/// The offset of the CRLF that ends the line at `at`, or `end`.
+priv fn line_end(rx: [u8], at: u64, end: u64) -> u64 {
+    let i = at
+    while i < end {
+        if rx[i] == '\r' { return i }
+        i += 1
+    }
+    end
+}
+
+priv fn with_metadata(move response: http.Response, call: ServerCall) -> http.Response {
+    let out = response
+    for h in call.response_headers.entries() {
+        // These two describe the body this package wrote.
+        if h.name.eq_ignore_ascii_case("content-type") || h.name.eq_ignore_ascii_case("content-encoding") { continue }
+        out = (move out).with_added_header(h.name, std.text.from_utf8_lossy(h.value))
+    }
+    for h in call.response_trailers.entries() {
+        out = (move out).with_added_header("${TRAILER_PREFIX}${h.name}", std.text.from_utf8_lossy(h.value))
+    }
+    out
+}
