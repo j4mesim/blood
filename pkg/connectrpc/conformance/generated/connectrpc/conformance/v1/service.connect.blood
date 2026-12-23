@@ -2,6 +2,212 @@
 
 namespace connectrpc.conformance.v1.connect;
 
+// What JSON messages need: the fields of every message this file declares or imports.
+
+priv const CONFORMANCE_SERVICE_JSON_MESSAGES: [proto.json.Message; 33] = [
+    proto.json.Message { name: "connectrpc.conformance.v1.Config", first: 0, count: 3 },
+    proto.json.Message { name: "connectrpc.conformance.v1.Features", first: 3, count: 13 },
+    proto.json.Message { name: "connectrpc.conformance.v1.ConfigCase", first: 16, count: 9 },
+    proto.json.Message { name: "connectrpc.conformance.v1.TLSCreds", first: 25, count: 2 },
+    proto.json.Message { name: "connectrpc.conformance.v1.UnaryResponseDefinition", first: 27, count: 7 },
+    proto.json.Message { name: "connectrpc.conformance.v1.StreamResponseDefinition", first: 34, count: 7 },
+    proto.json.Message { name: "connectrpc.conformance.v1.UnaryRequest", first: 41, count: 2 },
+    proto.json.Message { name: "connectrpc.conformance.v1.UnaryResponse", first: 43, count: 1 },
+    proto.json.Message { name: "connectrpc.conformance.v1.IdempotentUnaryRequest", first: 44, count: 2 },
+    proto.json.Message { name: "connectrpc.conformance.v1.IdempotentUnaryResponse", first: 46, count: 1 },
+    proto.json.Message { name: "connectrpc.conformance.v1.ServerStreamRequest", first: 47, count: 2 },
+    proto.json.Message { name: "connectrpc.conformance.v1.ServerStreamResponse", first: 49, count: 1 },
+    proto.json.Message { name: "connectrpc.conformance.v1.ClientStreamRequest", first: 50, count: 2 },
+    proto.json.Message { name: "connectrpc.conformance.v1.ClientStreamResponse", first: 52, count: 1 },
+    proto.json.Message { name: "connectrpc.conformance.v1.BidiStreamRequest", first: 53, count: 3 },
+    proto.json.Message { name: "connectrpc.conformance.v1.BidiStreamResponse", first: 56, count: 1 },
+    proto.json.Message { name: "connectrpc.conformance.v1.UnimplementedRequest", first: 57, count: 0 },
+    proto.json.Message { name: "connectrpc.conformance.v1.UnimplementedResponse", first: 57, count: 0 },
+    proto.json.Message { name: "connectrpc.conformance.v1.ConformancePayload", first: 57, count: 2 },
+    proto.json.Message { name: "connectrpc.conformance.v1.ConformancePayload.RequestInfo", first: 59, count: 4 },
+    proto.json.Message { name: "connectrpc.conformance.v1.ConformancePayload.ConnectGetInfo", first: 63, count: 1 },
+    proto.json.Message { name: "connectrpc.conformance.v1.Error", first: 64, count: 3 },
+    proto.json.Message { name: "connectrpc.conformance.v1.Header", first: 67, count: 2 },
+    proto.json.Message { name: "connectrpc.conformance.v1.RawHTTPRequest", first: 69, count: 7 },
+    proto.json.Message { name: "connectrpc.conformance.v1.RawHTTPRequest.EncodedQueryParam", first: 76, count: 3 },
+    proto.json.Message { name: "connectrpc.conformance.v1.MessageContents", first: 79, count: 4 },
+    proto.json.Message { name: "connectrpc.conformance.v1.StreamContents", first: 83, count: 1 },
+    proto.json.Message { name: "connectrpc.conformance.v1.StreamContents.StreamItem", first: 84, count: 3 },
+    proto.json.Message { name: "connectrpc.conformance.v1.RawHTTPResponse", first: 87, count: 5 },
+    proto.json.Message { name: "connectrpc.conformance.v1.RawWebSocketRequest", first: 92, count: 6 },
+    proto.json.Message { name: "connectrpc.conformance.v1.RawWebSocketResponse", first: 98, count: 4 },
+    proto.json.Message { name: "connectrpc.conformance.v1.WebSocketMessage", first: 102, count: 3 },
+    proto.json.Message { name: "google.protobuf.Any", form: .Any, first: 105, count: 2 },
+]
+
+priv const CONFORMANCE_SERVICE_JSON_FIELDS: [proto.json.Field; 107] = [
+    proto.json.Field { number: 1, name: "features", label: .Explicit, kind: .Message(1) },
+    proto.json.Field { number: 2, name: "include_cases", json: "includeCases", label: .Repeated, kind: .Message(2) },
+    proto.json.Field { number: 3, name: "exclude_cases", json: "excludeCases", label: .Repeated, kind: .Message(2) },
+    proto.json.Field { number: 1, name: "versions", label: .Repeated, kind: .Enum(0) },
+    proto.json.Field { number: 2, name: "protocols", label: .Repeated, kind: .Enum(1) },
+    proto.json.Field { number: 3, name: "codecs", label: .Repeated, kind: .Enum(2) },
+    proto.json.Field { number: 4, name: "compressions", label: .Repeated, kind: .Enum(3) },
+    proto.json.Field { number: 5, name: "stream_types", json: "streamTypes", label: .Repeated, kind: .Enum(4) },
+    proto.json.Field { number: 6, name: "supports_h2c", json: "supportsH2c", label: .Explicit, kind: .Bool },
+    proto.json.Field { number: 7, name: "supports_tls", json: "supportsTls", label: .Explicit, kind: .Bool },
+    proto.json.Field { number: 8, name: "supports_tls_client_certs", json: "supportsTlsClientCerts", label: .Explicit, kind: .Bool },
+    proto.json.Field { number: 9, name: "supports_trailers", json: "supportsTrailers", label: .Explicit, kind: .Bool },
+    proto.json.Field { number: 10, name: "supports_half_duplex_bidi_over_http1", json: "supportsHalfDuplexBidiOverHttp1", label: .Explicit, kind: .Bool },
+    proto.json.Field { number: 11, name: "supports_connect_get", json: "supportsConnectGet", label: .Explicit, kind: .Bool },
+    proto.json.Field { number: 12, name: "supports_message_receive_limit", json: "supportsMessageReceiveLimit", label: .Explicit, kind: .Bool },
+    proto.json.Field { number: 13, name: "supports_websocket", json: "supportsWebsocket", label: .Explicit, kind: .Bool },
+    proto.json.Field { number: 1, name: "version", kind: .Enum(0) },
+    proto.json.Field { number: 2, name: "protocol", kind: .Enum(1) },
+    proto.json.Field { number: 3, name: "codec", kind: .Enum(2) },
+    proto.json.Field { number: 4, name: "compression", kind: .Enum(3) },
+    proto.json.Field { number: 5, name: "stream_type", json: "streamType", kind: .Enum(4) },
+    proto.json.Field { number: 6, name: "use_tls", json: "useTls", label: .Explicit, kind: .Bool },
+    proto.json.Field { number: 7, name: "use_tls_client_certs", json: "useTlsClientCerts", label: .Explicit, kind: .Bool },
+    proto.json.Field { number: 8, name: "use_message_receive_limit", json: "useMessageReceiveLimit", label: .Explicit, kind: .Bool },
+    proto.json.Field { number: 9, name: "use_websocket", json: "useWebsocket", label: .Explicit, kind: .Bool },
+    proto.json.Field { number: 1, name: "cert", kind: .Bytes },
+    proto.json.Field { number: 2, name: "key", kind: .Bytes },
+    proto.json.Field { number: 1, name: "response_headers", json: "responseHeaders", label: .Repeated, kind: .Message(22) },
+    proto.json.Field { number: 2, name: "response_data", json: "responseData", label: .Oneof(0), kind: .Bytes },
+    proto.json.Field { number: 3, name: "error", label: .Oneof(0), kind: .Message(21) },
+    proto.json.Field { number: 4, name: "response_trailers", json: "responseTrailers", label: .Repeated, kind: .Message(22) },
+    proto.json.Field { number: 6, name: "response_delay_ms", json: "responseDelayMs", kind: .Uint32 },
+    proto.json.Field { number: 5, name: "raw_response", json: "rawResponse", label: .Explicit, kind: .Message(28) },
+    proto.json.Field { number: 7, name: "raw_websocket_response", json: "rawWebsocketResponse", label: .Explicit, kind: .Message(30) },
+    proto.json.Field { number: 1, name: "response_headers", json: "responseHeaders", label: .Repeated, kind: .Message(22) },
+    proto.json.Field { number: 2, name: "response_data", json: "responseData", label: .Repeated, kind: .Bytes },
+    proto.json.Field { number: 3, name: "response_delay_ms", json: "responseDelayMs", kind: .Uint32 },
+    proto.json.Field { number: 4, name: "error", label: .Explicit, kind: .Message(21) },
+    proto.json.Field { number: 5, name: "response_trailers", json: "responseTrailers", label: .Repeated, kind: .Message(22) },
+    proto.json.Field { number: 6, name: "raw_response", json: "rawResponse", label: .Explicit, kind: .Message(28) },
+    proto.json.Field { number: 7, name: "raw_websocket_response", json: "rawWebsocketResponse", label: .Explicit, kind: .Message(30) },
+    proto.json.Field { number: 1, name: "response_definition", json: "responseDefinition", label: .Explicit, kind: .Message(4) },
+    proto.json.Field { number: 2, name: "request_data", json: "requestData", kind: .Bytes },
+    proto.json.Field { number: 1, name: "payload", label: .Explicit, kind: .Message(18) },
+    proto.json.Field { number: 1, name: "response_definition", json: "responseDefinition", label: .Explicit, kind: .Message(4) },
+    proto.json.Field { number: 2, name: "request_data", json: "requestData", kind: .Bytes },
+    proto.json.Field { number: 1, name: "payload", label: .Explicit, kind: .Message(18) },
+    proto.json.Field { number: 1, name: "response_definition", json: "responseDefinition", label: .Explicit, kind: .Message(5) },
+    proto.json.Field { number: 2, name: "request_data", json: "requestData", kind: .Bytes },
+    proto.json.Field { number: 1, name: "payload", label: .Explicit, kind: .Message(18) },
+    proto.json.Field { number: 1, name: "response_definition", json: "responseDefinition", label: .Explicit, kind: .Message(4) },
+    proto.json.Field { number: 2, name: "request_data", json: "requestData", kind: .Bytes },
+    proto.json.Field { number: 1, name: "payload", label: .Explicit, kind: .Message(18) },
+    proto.json.Field { number: 1, name: "response_definition", json: "responseDefinition", label: .Explicit, kind: .Message(5) },
+    proto.json.Field { number: 2, name: "full_duplex", json: "fullDuplex", kind: .Bool },
+    proto.json.Field { number: 3, name: "request_data", json: "requestData", kind: .Bytes },
+    proto.json.Field { number: 1, name: "payload", label: .Explicit, kind: .Message(18) },
+    proto.json.Field { number: 1, name: "data", kind: .Bytes },
+    proto.json.Field { number: 2, name: "request_info", json: "requestInfo", label: .Explicit, kind: .Message(19) },
+    proto.json.Field { number: 1, name: "request_headers", json: "requestHeaders", label: .Repeated, kind: .Message(22) },
+    proto.json.Field { number: 2, name: "timeout_ms", json: "timeoutMs", label: .Explicit, kind: .Int64 },
+    proto.json.Field { number: 3, name: "requests", label: .Repeated, kind: .Message(32) },
+    proto.json.Field { number: 4, name: "connect_get_info", json: "connectGetInfo", label: .Explicit, kind: .Message(20) },
+    proto.json.Field { number: 1, name: "query_params", json: "queryParams", label: .Repeated, kind: .Message(22) },
+    proto.json.Field { number: 1, name: "code", kind: .Enum(5) },
+    proto.json.Field { number: 2, name: "message", label: .Explicit, kind: .String },
+    proto.json.Field { number: 3, name: "details", label: .Repeated, kind: .Message(32) },
+    proto.json.Field { number: 1, name: "name", kind: .String },
+    proto.json.Field { number: 2, name: "value", label: .Repeated, kind: .String },
+    proto.json.Field { number: 1, name: "verb", kind: .String },
+    proto.json.Field { number: 2, name: "uri", kind: .String },
+    proto.json.Field { number: 3, name: "headers", label: .Repeated, kind: .Message(22) },
+    proto.json.Field { number: 4, name: "raw_query_params", json: "rawQueryParams", label: .Repeated, kind: .Message(22) },
+    proto.json.Field { number: 5, name: "encoded_query_params", json: "encodedQueryParams", label: .Repeated, kind: .Message(24) },
+    proto.json.Field { number: 6, name: "unary", label: .Oneof(0), kind: .Message(25) },
+    proto.json.Field { number: 7, name: "stream", label: .Oneof(0), kind: .Message(26) },
+    proto.json.Field { number: 1, name: "name", kind: .String },
+    proto.json.Field { number: 2, name: "value", label: .Explicit, kind: .Message(25) },
+    proto.json.Field { number: 3, name: "base64_encode", json: "base64Encode", kind: .Bool },
+    proto.json.Field { number: 1, name: "binary", label: .Oneof(0), kind: .Bytes },
+    proto.json.Field { number: 2, name: "text", label: .Oneof(0), kind: .String },
+    proto.json.Field { number: 3, name: "binary_message", json: "binaryMessage", label: .Oneof(0), kind: .Message(32) },
+    proto.json.Field { number: 4, name: "compression", kind: .Enum(3) },
+    proto.json.Field { number: 1, name: "items", label: .Repeated, kind: .Message(27) },
+    proto.json.Field { number: 1, name: "flags", kind: .Uint32 },
+    proto.json.Field { number: 2, name: "length", label: .Explicit, kind: .Uint32 },
+    proto.json.Field { number: 3, name: "payload", label: .Explicit, kind: .Message(25) },
+    proto.json.Field { number: 1, name: "status_code", json: "statusCode", kind: .Uint32 },
+    proto.json.Field { number: 2, name: "headers", label: .Repeated, kind: .Message(22) },
+    proto.json.Field { number: 3, name: "unary", label: .Oneof(0), kind: .Message(25) },
+    proto.json.Field { number: 4, name: "stream", label: .Oneof(0), kind: .Message(26) },
+    proto.json.Field { number: 5, name: "trailers", label: .Repeated, kind: .Message(22) },
+    proto.json.Field { number: 1, name: "path", kind: .String },
+    proto.json.Field { number: 2, name: "query_params", json: "queryParams", label: .Repeated, kind: .Message(22) },
+    proto.json.Field { number: 3, name: "headers", label: .Repeated, kind: .Message(22) },
+    proto.json.Field { number: 4, name: "subprotocols", label: .Repeated, kind: .String },
+    proto.json.Field { number: 5, name: "offer_context_takeover", json: "offerContextTakeover", kind: .Bool },
+    proto.json.Field { number: 6, name: "messages", label: .Repeated, kind: .Message(31) },
+    proto.json.Field { number: 1, name: "messages", label: .Repeated, kind: .Message(31) },
+    proto.json.Field { number: 2, name: "close_code", json: "closeCode", kind: .Uint32 },
+    proto.json.Field { number: 3, name: "omit_close", json: "omitClose", kind: .Bool },
+    proto.json.Field { number: 4, name: "expected_client_close_codes", json: "expectedClientCloseCodes", label: .Repeated, kind: .Uint32 },
+    proto.json.Field { number: 1, name: "type", kind: .Enum(6) },
+    proto.json.Field { number: 2, name: "marker", kind: .String },
+    proto.json.Field { number: 3, name: "contents", label: .Explicit, kind: .Message(25) },
+    proto.json.Field { number: 1, name: "type_url", json: "typeUrl", kind: .String },
+    proto.json.Field { number: 2, name: "value", kind: .Bytes },
+]
+
+priv const CONFORMANCE_SERVICE_JSON_ENUMS: [proto.json.Enum; 7] = [
+    proto.json.Enum { name: "connectrpc.conformance.v1.HTTPVersion", first: 0, count: 4 },
+    proto.json.Enum { name: "connectrpc.conformance.v1.Protocol", first: 4, count: 4 },
+    proto.json.Enum { name: "connectrpc.conformance.v1.Codec", first: 8, count: 4 },
+    proto.json.Enum { name: "connectrpc.conformance.v1.Compression", first: 12, count: 7 },
+    proto.json.Enum { name: "connectrpc.conformance.v1.StreamType", first: 19, count: 6 },
+    proto.json.Enum { name: "connectrpc.conformance.v1.Code", first: 25, count: 17 },
+    proto.json.Enum { name: "connectrpc.conformance.v1.WebSocketMessageType", first: 42, count: 3 },
+]
+
+priv const CONFORMANCE_SERVICE_JSON_VALUES: [proto.json.EnumValue; 45] = [
+    proto.json.EnumValue { name: "HTTP_VERSION_UNSPECIFIED", number: 0 },
+    proto.json.EnumValue { name: "HTTP_VERSION_1", number: 1 },
+    proto.json.EnumValue { name: "HTTP_VERSION_2", number: 2 },
+    proto.json.EnumValue { name: "HTTP_VERSION_3", number: 3 },
+    proto.json.EnumValue { name: "PROTOCOL_UNSPECIFIED", number: 0 },
+    proto.json.EnumValue { name: "PROTOCOL_CONNECT", number: 1 },
+    proto.json.EnumValue { name: "PROTOCOL_GRPC", number: 2 },
+    proto.json.EnumValue { name: "PROTOCOL_GRPC_WEB", number: 3 },
+    proto.json.EnumValue { name: "CODEC_UNSPECIFIED", number: 0 },
+    proto.json.EnumValue { name: "CODEC_PROTO", number: 1 },
+    proto.json.EnumValue { name: "CODEC_JSON", number: 2 },
+    proto.json.EnumValue { name: "CODEC_TEXT", number: 3 },
+    proto.json.EnumValue { name: "COMPRESSION_UNSPECIFIED", number: 0 },
+    proto.json.EnumValue { name: "COMPRESSION_IDENTITY", number: 1 },
+    proto.json.EnumValue { name: "COMPRESSION_GZIP", number: 2 },
+    proto.json.EnumValue { name: "COMPRESSION_BR", number: 3 },
+    proto.json.EnumValue { name: "COMPRESSION_ZSTD", number: 4 },
+    proto.json.EnumValue { name: "COMPRESSION_DEFLATE", number: 5 },
+    proto.json.EnumValue { name: "COMPRESSION_SNAPPY", number: 6 },
+    proto.json.EnumValue { name: "STREAM_TYPE_UNSPECIFIED", number: 0 },
+    proto.json.EnumValue { name: "STREAM_TYPE_UNARY", number: 1 },
+    proto.json.EnumValue { name: "STREAM_TYPE_CLIENT_STREAM", number: 2 },
+    proto.json.EnumValue { name: "STREAM_TYPE_SERVER_STREAM", number: 3 },
+    proto.json.EnumValue { name: "STREAM_TYPE_HALF_DUPLEX_BIDI_STREAM", number: 4 },
+    proto.json.EnumValue { name: "STREAM_TYPE_FULL_DUPLEX_BIDI_STREAM", number: 5 },
+    proto.json.EnumValue { name: "CODE_UNSPECIFIED", number: 0 },
+    proto.json.EnumValue { name: "CODE_CANCELED", number: 1 },
+    proto.json.EnumValue { name: "CODE_UNKNOWN", number: 2 },
+    proto.json.EnumValue { name: "CODE_INVALID_ARGUMENT", number: 3 },
+    proto.json.EnumValue { name: "CODE_DEADLINE_EXCEEDED", number: 4 },
+    proto.json.EnumValue { name: "CODE_NOT_FOUND", number: 5 },
+    proto.json.EnumValue { name: "CODE_ALREADY_EXISTS", number: 6 },
+    proto.json.EnumValue { name: "CODE_PERMISSION_DENIED", number: 7 },
+    proto.json.EnumValue { name: "CODE_RESOURCE_EXHAUSTED", number: 8 },
+    proto.json.EnumValue { name: "CODE_FAILED_PRECONDITION", number: 9 },
+    proto.json.EnumValue { name: "CODE_ABORTED", number: 10 },
+    proto.json.EnumValue { name: "CODE_OUT_OF_RANGE", number: 11 },
+    proto.json.EnumValue { name: "CODE_UNIMPLEMENTED", number: 12 },
+    proto.json.EnumValue { name: "CODE_INTERNAL", number: 13 },
+    proto.json.EnumValue { name: "CODE_UNAVAILABLE", number: 14 },
+    proto.json.EnumValue { name: "CODE_DATA_LOSS", number: 15 },
+    proto.json.EnumValue { name: "CODE_UNAUTHENTICATED", number: 16 },
+    proto.json.EnumValue { name: "WEB_SOCKET_MESSAGE_TYPE_UNSPECIFIED", number: 0 },
+    proto.json.EnumValue { name: "WEB_SOCKET_MESSAGE_TYPE_TEXT", number: 1 },
+    proto.json.EnumValue { name: "WEB_SOCKET_MESSAGE_TYPE_BINARY", number: 2 },
+]
+
 // Not generated: `ServerStream` streams, which connectrpc doesn't support yet.
 // Not generated: `ClientStream` streams, which connectrpc doesn't support yet.
 // Not generated: `BidiStream` streams, which connectrpc doesn't support yet.
@@ -30,13 +236,16 @@ pub fn serve_conformance_service(
 ) -> std.Option<http.Response> needs { ConformanceService, std.sys.Clock } {
     let .Some(route) = req.route_pattern() else { return .None }
     if route.ends_with("/connectrpc.conformance.v1.ConformanceService/Unary") {
-        return .Some(connectrpc.serve_unary(req, options, { call, body => try answer_conformance_service_unary(mut call, body) }))
+        let messages = connectrpc.Messages { schema: proto.json.Schema { messages: CONFORMANCE_SERVICE_JSON_MESSAGES, fields: CONFORMANCE_SERVICE_JSON_FIELDS, enums: CONFORMANCE_SERVICE_JSON_ENUMS, values: CONFORMANCE_SERVICE_JSON_VALUES }, input: 6, output: 7 }
+        return .Some(connectrpc.serve_method(req, options, messages, { call, body => try answer_conformance_service_unary(mut call, body) }))
     }
     if route.ends_with("/connectrpc.conformance.v1.ConformanceService/Unimplemented") {
-        return .Some(connectrpc.serve_unary(req, options, { call, body => try answer_conformance_service_unimplemented(mut call, body) }))
+        let messages = connectrpc.Messages { schema: proto.json.Schema { messages: CONFORMANCE_SERVICE_JSON_MESSAGES, fields: CONFORMANCE_SERVICE_JSON_FIELDS, enums: CONFORMANCE_SERVICE_JSON_ENUMS, values: CONFORMANCE_SERVICE_JSON_VALUES }, input: 16, output: 17 }
+        return .Some(connectrpc.serve_method(req, options, messages, { call, body => try answer_conformance_service_unimplemented(mut call, body) }))
     }
     if route.ends_with("/connectrpc.conformance.v1.ConformanceService/IdempotentUnary") {
-        return .Some(connectrpc.serve_unary(req, options, { call, body => try answer_conformance_service_idempotent_unary(mut call, body) }))
+        let messages = connectrpc.Messages { schema: proto.json.Schema { messages: CONFORMANCE_SERVICE_JSON_MESSAGES, fields: CONFORMANCE_SERVICE_JSON_FIELDS, enums: CONFORMANCE_SERVICE_JSON_ENUMS, values: CONFORMANCE_SERVICE_JSON_VALUES }, input: 8, output: 9 }
+        return .Some(connectrpc.serve_method(req, options, messages, { call, body => try answer_conformance_service_idempotent_unary(mut call, body) }))
     }
     .None
 }
@@ -64,7 +273,8 @@ pub fn ConformanceServiceClient.unary(
     request: connectrpc.conformance.v1.UnaryRequest,
     options: connectrpc.CallOptions = connectrpc.CallOptions {},
 ) -> connectrpc.Reply<connectrpc.conformance.v1.UnaryResponse> needs { http.Client } fails { connectrpc.CallFailure } {
-    let reply = connectrpc.unary(client.base_url, "connectrpc.conformance.v1.ConformanceService/Unary", connectrpc.conformance.v1.UnaryRequest.encode(request), options)?
+    let messages = connectrpc.Messages { schema: proto.json.Schema { messages: CONFORMANCE_SERVICE_JSON_MESSAGES, fields: CONFORMANCE_SERVICE_JSON_FIELDS, enums: CONFORMANCE_SERVICE_JSON_ENUMS, values: CONFORMANCE_SERVICE_JSON_VALUES }, input: 6, output: 7 }
+    let reply = connectrpc.call_method(client.base_url, "connectrpc.conformance.v1.ConformanceService/Unary", messages, connectrpc.conformance.v1.UnaryRequest.encode(request), options)?
     connectrpc.decode_reply(move reply, { bytes, limits => try connectrpc.conformance.v1.UnaryResponse.decode(bytes, limits) })?
 }
 
@@ -73,7 +283,8 @@ pub fn ConformanceServiceClient.unimplemented(
     request: connectrpc.conformance.v1.UnimplementedRequest,
     options: connectrpc.CallOptions = connectrpc.CallOptions {},
 ) -> connectrpc.Reply<connectrpc.conformance.v1.UnimplementedResponse> needs { http.Client } fails { connectrpc.CallFailure } {
-    let reply = connectrpc.unary(client.base_url, "connectrpc.conformance.v1.ConformanceService/Unimplemented", connectrpc.conformance.v1.UnimplementedRequest.encode(request), options)?
+    let messages = connectrpc.Messages { schema: proto.json.Schema { messages: CONFORMANCE_SERVICE_JSON_MESSAGES, fields: CONFORMANCE_SERVICE_JSON_FIELDS, enums: CONFORMANCE_SERVICE_JSON_ENUMS, values: CONFORMANCE_SERVICE_JSON_VALUES }, input: 16, output: 17 }
+    let reply = connectrpc.call_method(client.base_url, "connectrpc.conformance.v1.ConformanceService/Unimplemented", messages, connectrpc.conformance.v1.UnimplementedRequest.encode(request), options)?
     connectrpc.decode_reply(move reply, { bytes, limits => try connectrpc.conformance.v1.UnimplementedResponse.decode(bytes, limits) })?
 }
 
@@ -82,6 +293,7 @@ pub fn ConformanceServiceClient.idempotent_unary(
     request: connectrpc.conformance.v1.IdempotentUnaryRequest,
     options: connectrpc.CallOptions = connectrpc.CallOptions {},
 ) -> connectrpc.Reply<connectrpc.conformance.v1.IdempotentUnaryResponse> needs { http.Client } fails { connectrpc.CallFailure } {
-    let reply = connectrpc.unary(client.base_url, "connectrpc.conformance.v1.ConformanceService/IdempotentUnary", connectrpc.conformance.v1.IdempotentUnaryRequest.encode(request), options)?
+    let messages = connectrpc.Messages { schema: proto.json.Schema { messages: CONFORMANCE_SERVICE_JSON_MESSAGES, fields: CONFORMANCE_SERVICE_JSON_FIELDS, enums: CONFORMANCE_SERVICE_JSON_ENUMS, values: CONFORMANCE_SERVICE_JSON_VALUES }, input: 8, output: 9 }
+    let reply = connectrpc.call_method(client.base_url, "connectrpc.conformance.v1.ConformanceService/IdempotentUnary", messages, connectrpc.conformance.v1.IdempotentUnaryRequest.encode(request), options)?
     connectrpc.decode_reply(move reply, { bytes, limits => try connectrpc.conformance.v1.IdempotentUnaryResponse.decode(bytes, limits) })?
 }

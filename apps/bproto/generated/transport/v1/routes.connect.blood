@@ -2,6 +2,32 @@
 
 namespace transport.v1.connect;
 
+// What JSON messages need: the fields of every message this file declares or imports.
+
+priv const ROUTING_JSON_MESSAGES: [proto.json.Message; 2] = [
+    proto.json.Message { name: "transport.v1.Route", first: 0, count: 2 },
+    proto.json.Message { name: "warehouse.common.Tag", first: 2, count: 2 },
+]
+
+priv const ROUTING_JSON_FIELDS: [proto.json.Field; 4] = [
+    proto.json.Field { number: 1, name: "id", kind: .String },
+    proto.json.Field { number: 2, name: "tag", label: .Explicit, kind: .Message(1) },
+    proto.json.Field { number: 1, name: "key", kind: .String },
+    proto.json.Field { number: 2, name: "value", kind: .String },
+]
+
+priv const ROUTING_JSON_ENUMS: [proto.json.Enum; 1] = [
+    proto.json.Enum { name: "warehouse.common.Severity", first: 0, count: 5 },
+]
+
+priv const ROUTING_JSON_VALUES: [proto.json.EnumValue; 5] = [
+    proto.json.EnumValue { name: "SEVERITY_UNSPECIFIED", number: 0 },
+    proto.json.EnumValue { name: "SEVERITY_LOW", number: 1 },
+    proto.json.EnumValue { name: "SEVERITY_WARN", number: 2 },
+    proto.json.EnumValue { name: "SEVERITY_WARNING", number: 2 },
+    proto.json.EnumValue { name: "SEVERITY_HIGH", number: 3 },
+]
+
 // Not generated: `Watch` streams, which connectrpc doesn't support yet.
 // Not generated: `Upload` streams, which connectrpc doesn't support yet.
 // Not generated: `Sync` streams, which connectrpc doesn't support yet.
@@ -26,7 +52,8 @@ pub fn serve_routing(
 ) -> std.Option<http.Response> needs { Routing, std.sys.Clock } {
     let .Some(route) = req.route_pattern() else { return .None }
     if route.ends_with("/transport.v1.Routing/Tag") {
-        return .Some(connectrpc.serve_unary(req, options, { call, body => try answer_routing_tag(mut call, body) }))
+        let messages = connectrpc.Messages { schema: proto.json.Schema { messages: ROUTING_JSON_MESSAGES, fields: ROUTING_JSON_FIELDS, enums: ROUTING_JSON_ENUMS, values: ROUTING_JSON_VALUES }, input: 0, output: 1 }
+        return .Some(connectrpc.serve_method(req, options, messages, { call, body => try answer_routing_tag(mut call, body) }))
     }
     .None
 }
@@ -44,6 +71,7 @@ pub fn RoutingClient.tag(
     request: transport.v1.Route,
     options: connectrpc.CallOptions = connectrpc.CallOptions {},
 ) -> connectrpc.Reply<warehouse.common.Tag> needs { http.Client } fails { connectrpc.CallFailure } {
-    let reply = connectrpc.unary(client.base_url, "transport.v1.Routing/Tag", transport.v1.Route.encode(request), options)?
+    let messages = connectrpc.Messages { schema: proto.json.Schema { messages: ROUTING_JSON_MESSAGES, fields: ROUTING_JSON_FIELDS, enums: ROUTING_JSON_ENUMS, values: ROUTING_JSON_VALUES }, input: 0, output: 1 }
+    let reply = connectrpc.call_method(client.base_url, "transport.v1.Routing/Tag", messages, transport.v1.Route.encode(request), options)?
     connectrpc.decode_reply(move reply, { bytes, limits => try warehouse.common.Tag.decode(bytes, limits) })?
 }

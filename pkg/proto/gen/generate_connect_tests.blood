@@ -54,3 +54,33 @@ test "what can't be generated is named" {
     assert c.contains("// `sample.v1.Quiet` has no methods to generate.")
     assert !c.contains("QuietClient")
 }
+
+test "a sidecar holds the JSON names and types of every message it can reach" {
+    let built = build_schema([
+        SourceFile { path: "a.proto", source: "syntax = \"proto3\";\npackage a;\nimport \"b.proto\";\nenum Tone { TONE_UNKNOWN = 0; TONE_LOW = -1; }\nmessage Req {\n  string pet_id = 1;\n  optional int32 age = 2;\n  repeated Tone tones = 3;\n  map<sint64, b.Mid> mids = 4;\n  oneof first { bool x = 5; }\n  oneof second { b.Mid y = 6; }\n  bytes odd = 7 [json_name = \"$${é\\\"\"];\n}\nservice S { rpc Do(Req) returns (b.Mid); }\n" },
+        SourceFile { path: "b.proto", source: "syntax = \"proto3\";\npackage b;\nimport \"google/protobuf/duration.proto\";\nmessage Mid { google.protobuf.Duration took = 1; }\n" },
+        SourceFile { path: "google/protobuf/duration.proto", source: "syntax = \"proto3\";\npackage google.protobuf;\nmessage Duration { int64 seconds = 1; int32 nanos = 2; }\n" },
+        SourceFile { path: "unused.proto", source: "syntax = \"proto3\";\npackage unused;\nmessage Nobody { string id = 1; }\n" },
+    ])
+    assert built.diagnostics.is_empty()
+    let .Some(schema) = built.schema else { assert false; return }
+    let files = generate_selected(schema, ["a.proto"])?
+    add_connect_sidecars(schema, mut files)
+    let c = files[1].content.clone()
+    for row in [
+        "Message { name: \"a.Req\", first: 0, count: 7 }",
+        "Message { name: \"b.Mid\", first: 7, count: 1 }",
+        "Message { name: \"google.protobuf.Duration\", form: .Duration, first: 8, count: 2 }",
+        "Field { number: 1, name: \"pet_id\", json: \"petId\", kind: .String }",
+        "Field { number: 2, name: \"age\", label: .Explicit, kind: .Int32 }",
+        "Field { number: 3, name: \"tones\", label: .Repeated, kind: .Enum(0) }",
+        "Field { number: 4, name: \"mids\", label: .Map(.Sint64), kind: .Message(1) }",
+        "Field { number: 5, name: \"x\", label: .Oneof(0), kind: .Bool }",
+        "Field { number: 6, name: \"y\", label: .Oneof(1), kind: .Message(1) }",
+        "Field { number: 7, name: \"odd\", json: \"$$$${é\\\"\", kind: .Bytes }",
+        "Enum { name: \"a.Tone\", first: 0, count: 2 }",
+        "EnumValue { name: \"TONE_LOW\", number: -1 }",
+    ] { need_line(c.clone(), "    proto.json.${row},") }
+    assert c.contains("}, input: 0, output: 1 }")
+    assert !c.contains("Nobody")
+}

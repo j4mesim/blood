@@ -1,12 +1,12 @@
-/// The bugs: in `file`, the one place that reads `from` becomes `to`.
+/// The bugs: in `pkg/<dir>/<file>.blood`, the one place that reads `from` becomes `to`.
 namespace connectrpc.mutants
 
-priv struct Mutant { bug: str, file: str, from: str, to: str }
+priv struct Mutant { bug: str, dir: str = "connectrpc", file: str, from: str, to: str }
 
 priv const MUTANTS: [Mutant; 47] = [
     Mutant { bug: "takes any HTTP method as a call", file: "server", from: "if req.method() != .Post {", to: "if false {" },
-    Mutant { bug: "accepts any content type", file: "server", from: "if !is_media_type(content_type, CONTENT_TYPE_PROTO) {", to: "if false {" },
-    Mutant { bug: "doesn't say which content type it takes", file: "server", from: ".with_header(\"Accept-Post\", CONTENT_TYPE_PROTO)", to: "" },
+    Mutant { bug: "accepts any content type", file: "server", from: "if !is_codec(req.header(\"content-type\") ?? \"\", codec) {", to: "if false {" },
+    Mutant { bug: "doesn't say which content type it takes", file: "server", from: ".with_header(\"Accept-Post\", accepted)", to: "" },
     Mutant { bug: "accepts any protocol version", file: "server", from: "if version != PROTOCOL_VERSION {", to: "if false {" },
     Mutant { bug: "reads compressed messages as plain ones", file: "server", from: "if !encoding.eq_ignore_ascii_case(\"identity\") {", to: "if false {" },
     Mutant { bug: "compares the encoding case-sensitively", file: "server", from: "if !encoding.eq_ignore_ascii_case(\"identity\") {", to: "if encoding != \"identity\" {" },
@@ -19,7 +19,7 @@ priv const MUTANTS: [Mutant; 47] = [
     Mutant { bug: "allows one tick past the deadline", file: "server", from: "std.sys.Clock.now() >= at", to: "std.sys.Clock.now() > at" },
     Mutant { bug: "answers errors as plain text", file: "server", from: "e.to_json()).with_content_type(CONTENT_TYPE_JSON)", to: "e.to_json())" },
     Mutant { bug: "answers errors with status 200", file: "server", from: "http.Response.text(e.code.http_status(),", to: "http.Response.text(200," },
-    Mutant { bug: "answers messages with the wrong content type", file: "server", from: ".with_content_type(CONTENT_TYPE_PROTO)", to: "" },
+    Mutant { bug: "answers messages with the wrong content type", file: "server", from: "message).with_content_type(codec.content_type())", to: "message)" },
     Mutant { bug: "lets a handler replace the content type", file: "server", from: "{ continue }", to: "{}" },
     Mutant { bug: "sends trailers without their prefix", file: "server", from: "\"$${TRAILER_PREFIX}$${h.name}\"", to: "h.name" },
     Mutant { bug: "drops the handler's headers", file: "server", from: "for h in call.response_headers.entries() {", to: "for h in http.ClientHeaders.new().entries() {" },
@@ -38,11 +38,11 @@ priv const MUTANTS: [Mutant; 47] = [
     Mutant { bug: "takes a compressed response as a message", file: "client", from: "if !encoding.eq_ignore_ascii_case(\"identity\") {", to: "if false {" },
     Mutant { bug: "takes any 2xx status as success", file: "client", from: "if res.status != 200 {", to: "if res.status >= 300 {" },
     Mutant { bug: "believes error JSON of another content type", file: "client", from: "if is_media_type(content_type, CONTENT_TYPE_JSON) {\n", to: "if true {\n" },
-    Mutant { bug: "takes any content type as a message", file: "client", from: "if is_media_type(content_type, CONTENT_TYPE_PROTO) { return .None }", to: "if true { return .None }" },
+    Mutant { bug: "takes any content type as a message", file: "client", from: "if is_codec(content_type, codec) { return .None }", to: "if true { return .None }" },
     Mutant { bug: "refuses messages over proto's default limit", file: "typed", from: "max_message_bytes: bytes.len(), ", to: "" },
     Mutant { bug: "refuses unknown fields over proto's default limit", file: "typed", from: ", max_unknown_bytes: bytes.len()", to: "" },
-    Mutant { bug: "blames the server for a malformed request", file: "typed", from: "Error.new(.InvalidArgument,", to: "Error.new(.Internal," },
-    Mutant { bug: "drops the metadata of a malformed response", file: "typed", from: "fail CallFailure { error, headers, trailers }", to: "fail CallFailure { error }" },
+    Mutant { bug: "blames the server for a malformed request", file: "typed", from: "fail Error.new(.InvalidArgument,", to: "fail Error.new(.Internal," },
+    Mutant { bug: "drops the metadata of a malformed response", file: "typed", from: "$${std.text.show(e)}\")\n            fail CallFailure { error, headers, trailers }", to: "$${std.text.show(e)}\")\n            fail CallFailure { error }" },
     Mutant { bug: "drops the last code when reading names", file: "code", from: "for code in CODES {", to: "for code in CODES[0..15] {" },
     Mutant { bug: "maps a code to the wrong status", file: "code", from: ".ResourceExhausted => 429,", to: ".ResourceExhausted => 413," },
     Mutant { bug: "maps a bare status to the wrong code", file: "code", from: "404 => .Unimplemented,", to: "404 => .NotFound," },

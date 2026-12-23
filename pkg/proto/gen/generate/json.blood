@@ -1,0 +1,161 @@
+/// The constant tables behind JSON messages: [[proto.json.Schema]]'s rows for every message and enum
+/// a file declares or imports, however indirectly.
+namespace proto.gen;
+
+/// Where each message and enum landed in the tables.
+priv struct JsonTables {
+    /// What the constants' names start with.
+    prefix: str,
+    messages: std.Map<str, u32>,
+}
+
+/// `file` and everything it imports, in the schema's order.
+priv fn json_files(schema: Schema, file: FileModel) -> Vec<u64> {
+    let by_path = build_file_index(schema)
+    let wanted: Set<str> = Set.new<str>()
+    let queue: Vec<str> = [file.path.clone()]
+    let _ = wanted.insert_str_view(file.path)
+    let head: u64 = 0
+    while head < queue.len() {
+        if by_path.lookup_str(queue[head]) is .Some(i) {
+            for import in schema.files[i].imports {
+                if wanted.insert_str_view(import.path) { queue.push(import.path.clone()) }
+            }
+        }
+        head += 1
+    }
+    let out: Vec<u64> = []
+    for i in 0..schema.files.len() {
+        if wanted.contains_str(schema.files[i].path) { out.push(i) }
+    }
+    out
+}
+
+/// A well-known type's own JSON form.
+priv fn json_form(full_name: str) -> Option<str> {
+    match full_name {
+        "google.protobuf.Any" => .Some("Any"),
+        "google.protobuf.Timestamp" => .Some("Timestamp"),
+        "google.protobuf.Duration" => .Some("Duration"),
+        "google.protobuf.FieldMask" => .Some("FieldMask"),
+        "google.protobuf.Struct" => .Some("Struct"),
+        "google.protobuf.Value" => .Some("Value"),
+        "google.protobuf.ListValue" => .Some("ListValue"),
+        "google.protobuf.DoubleValue" | "google.protobuf.FloatValue" | "google.protobuf.Int64Value"
+            | "google.protobuf.UInt64Value" | "google.protobuf.Int32Value" | "google.protobuf.UInt32Value"
+            | "google.protobuf.BoolValue" | "google.protobuf.StringValue" | "google.protobuf.BytesValue" => .Some("Wrapper"),
+        _ => .None,
+    }
+}
+
+priv fn json_kind(typ: TypeRef, messages: std.Map<str, u32>, enums: std.Map<str, u32>) -> str {
+    match typ {
+        .Scalar { scalar } => ".${json_scalar(scalar)}",
+        .Message { name } => ".Message(${messages.lookup_str(name) ?? 0})",
+        .Enum { name } => ".Enum(${enums.lookup_str(name) ?? 0})",
+    }
+}
+
+priv fn json_scalar(scalar: Scalar) -> str { to_upper_camel(scalar.proto_name()) }
+
+priv fn json_field(field: Field, oneof: Option<u64>, messages: std.Map<str, u32>, enums: std.Map<str, u32>) -> str {
+    let (label, kind): (str, str) = match field.typ {
+        .Map { key, value } => (".Map(.${json_scalar(map_key_scalar(key))})", json_kind(value, messages, enums)),
+        .Plain { typ } => {
+            let label: str = match field.label {
+                .Repeated => ".Repeated",
+                .Optional => ".Explicit",
+                .Singular => if is_message_type(typ) { ".Explicit" } else { ".Implicit" },
+            }
+            (label, json_kind(typ, messages, enums))
+        },
+    }
+    if oneof is .Some(n) { label = ".Oneof(${n})" }
+    let out: str = "proto.json.Field { number: ${field.number}, name: \"${field.name}\""
+    let json: str = effective_json_name(field)
+    if json != field.name { out.push(", json: \"${escape_blood_str(json)}\"") }
+    if label != ".Implicit" { out.push(", label: ${label}") }
+    out.push(", kind: ${kind} }")
+    out
+}
+
+/// A JSON name may hold any character, and Blood's strings also read `${`.
+priv fn escape_blood_str(s: str) -> str {
+    let out: str = ""
+    let from: u64 = 0
+    for i in 0..s.len() {
+        let escaped: str = match s.byte(i) {
+            '"' => "\\\"",
+            '\\' => "\\\\",
+            '$' => "$$$$",
+            '\n' => "\\n",
+            '\r' => "\\r",
+            '\t' => "\\t",
+            _ => continue,
+        }
+        out.push(s[from..i])
+        out.push(escaped)
+        from = i + 1
+    }
+    out.push(s[from..s.len()])
+    out
+}
+
+priv fn emit_json_table(mut out: str, name: str, row_type: str, rows: Vec<str>) {
+    append_line(mut out, "")
+    append_line(mut out, "priv const ${name}: [proto.json.${row_type}; ${rows.len()}] = [")
+    for row in rows { append_line(mut out, "    ${row},") }
+    append_line(mut out, "]")
+}
+
+/// Writes the tables for `file`, naming them after `service`.
+priv fn emit_json_tables(mut out: str, schema: Schema, file: FileModel, service: Service) -> JsonTables {
+    let prefix: str = "${to_screaming_snake(service.name)}_JSON"
+    let files: Vec<u64> = json_files(schema, file)
+    let messages: std.Map<str, u32> = std.Map.new<str, u32>()
+    let enums: std.Map<str, u32> = std.Map.new<str, u32>()
+    let message_count: u32 = 0
+    let enum_count: u32 = 0
+    for fi in files {
+        for m in schema.files[fi].messages {
+            messages.insert_str_view(m.full_name, message_count)
+            message_count += 1
+        }
+        for e in schema.files[fi].enums {
+            enums.insert_str_view(e.full_name, enum_count)
+            enum_count += 1
+        }
+    }
+    let message_rows: Vec<str> = []
+    let field_rows: Vec<str> = []
+    let enum_rows: Vec<str> = []
+    let value_rows: Vec<str> = []
+    for fi in files {
+        for m in schema.files[fi].messages {
+            let first: u64 = field_rows.len()
+            let oneofs: u64 = 0
+            for member in m.members {
+                match member {
+                    .Field { field } => field_rows.push(json_field(field, .None, messages, enums)),
+                    .Oneof { oneof } => {
+                        for field in oneof.fields { field_rows.push(json_field(field, .Some(oneofs), messages, enums)) }
+                        oneofs += 1
+                    },
+                }
+            }
+            let form: str = match json_form(m.full_name) { .Some(f) => ", form: .${f}", .None => "" }
+            message_rows.push("proto.json.Message { name: \"${m.full_name}\"${form}, first: ${first}, count: ${field_rows.len() - first} }")
+        }
+        for e in schema.files[fi].enums {
+            enum_rows.push("proto.json.Enum { name: \"${e.full_name}\", first: ${value_rows.len()}, count: ${e.values.len()} }")
+            for v in e.values { value_rows.push("proto.json.EnumValue { name: \"${v.name}\", number: ${v.number} }") }
+        }
+    }
+    append_line(mut out, "")
+    append_line(mut out, "// What JSON messages need: the fields of every message this file declares or imports.")
+    emit_json_table(mut out, "${prefix}_MESSAGES", "Message", message_rows)
+    emit_json_table(mut out, "${prefix}_FIELDS", "Field", field_rows)
+    emit_json_table(mut out, "${prefix}_ENUMS", "Enum", enum_rows)
+    emit_json_table(mut out, "${prefix}_VALUES", "EnumValue", value_rows)
+    JsonTables { prefix, messages }
+}

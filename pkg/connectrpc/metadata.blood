@@ -5,6 +5,22 @@ namespace connectrpc
 pub const CONTENT_TYPE_PROTO: str = "application/proto"
 
 priv const CONTENT_TYPE_JSON: str = "application/json"
+priv const PROTO_AND_JSON: str = "application/proto, application/json"
+
+/// How messages are encoded.
+@derive(Copy, Eq, Show)
+pub enum Codec {
+    /// Binary Protobuf.
+    Proto,
+    /// Protobuf's standard JSON form.
+    Json,
+}
+
+/// The `content-type` of a message in `codec`.
+pub fn Codec.content_type(codec: Codec) -> str {
+    match codec { .Proto => CONTENT_TYPE_PROTO, .Json => CONTENT_TYPE_JSON }
+}
+
 priv const PROTOCOL_VERSION: str = "1"
 priv const HEADER_VERSION: str = "connect-protocol-version"
 priv const HEADER_TIMEOUT: str = "connect-timeout-ms"
@@ -17,6 +33,19 @@ priv const NS_PER_MS: u64 = 1_000_000
 priv fn is_media_type(content_type: str, media_type: str) -> bool {
     let end = std.text.find_byte_in(content_type, 0, content_type.len(), ';')
     content_type[0..end].trim().eq_ignore_ascii_case(media_type)
+}
+
+/// Whether `content_type` is `codec`'s. JSON may name its charset, but it's always UTF-8.
+priv fn is_codec(content_type: str, codec: Codec) -> bool {
+    if !is_media_type(content_type, codec.content_type()) { return false }
+    if codec == .Proto { return true }
+    for parameter in content_type.split(";") {
+        let equals = std.text.find_byte_in(parameter, 0, parameter.len(), '=')
+        if equals == parameter.len() || !parameter[0..equals].trim().eq_ignore_ascii_case("charset") { continue }
+        let charset = parameter[equals + 1..parameter.len()].trim()
+        if !charset.eq_ignore_ascii_case("utf-8") && !charset.eq_ignore_ascii_case("\"utf-8\"") { return false }
+    }
+    true
 }
 
 /// The milliseconds in a `connect-timeout-ms` value: one to ten ASCII digits, nothing else.

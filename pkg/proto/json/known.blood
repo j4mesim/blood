@@ -1,0 +1,179 @@
+/// The text forms of timestamps, durations and field masks.
+namespace proto.json;
+
+/// 0001-01-01T00:00:00Z and 9999-12-31T23:59:59Z.
+priv const MIN_TIMESTAMP: i64 = -62_135_596_800
+priv const MAX_TIMESTAMP: i64 = 253_402_300_799
+priv const MAX_DURATION: i64 = 315_576_000_000
+
+priv fn format_timestamp(seconds: i64, nanos: i32) -> str fails { Error } {
+    if seconds < MIN_TIMESTAMP || seconds > MAX_TIMESTAMP { fail wrong("a timestamp outside years 1 to 9999") }
+    if nanos < 0 || nanos > 999_999_999 { fail wrong("a timestamp's nanos outside 0 to 999999999") }
+    // Counted from the first day, so that nothing here is negative.
+    let since = seconds - MIN_TIMESTAMP
+    let date = std.time.civil_from_days(since / 86_400 + MIN_TIMESTAMP / 86_400)
+    let second = (since % 86_400).to_u64()
+    let day = "${pad(date.year.to_u64(), 4)}-${pad(date.month.to_u64(), 2)}-${pad(date.day.to_u64(), 2)}"
+    "${day}T${pad(second / 3_600, 2)}:${pad(second / 60 % 60, 2)}:${pad(second % 60, 2)}${fraction(nanos.to_u64())}Z"
+}
+
+priv fn format_duration(seconds: i64, nanos: i32) -> str fails { Error } {
+    if seconds < -MAX_DURATION || seconds > MAX_DURATION { fail wrong("a duration over 10000 years") }
+    if nanos < -999_999_999 || nanos > 999_999_999 { fail wrong("a duration's nanos outside -999999999 to 999999999") }
+    if (seconds > 0 && nanos < 0) || (seconds < 0 && nanos > 0) { fail wrong("a duration whose parts differ in sign") }
+    let negative = seconds < 0 || nanos < 0
+    let (s, n) = if negative { (-seconds, -nanos) } else { (seconds, nanos) }
+    "${if negative { "-" } else { "" }}${s}${fraction(n.to_u64())}s"
+}
+
+/// A fraction of a second in 3, 6 or 9 digits, or nothing for zero.
+priv fn fraction(nanos: u64) -> str {
+    if nanos == 0 { "" }
+    else if nanos % 1_000_000 == 0 { ".${pad(nanos / 1_000_000, 3)}" }
+    else if nanos % 1_000 == 0 { ".${pad(nanos / 1_000, 6)}" }
+    else { ".${pad(nanos, 9)}" }
+}
+
+priv fn pad(v: u64, width: u64) -> str {
+    let digits: str = "${v}"
+    let out: str = ""
+    for _ in digits.len()..width { out.push("0") }
+    out.push(digits)
+    out
+}
+
+/// Seconds since 1970 and nanoseconds, from RFC 3339 with any offset.
+priv fn parse_timestamp(text: str) -> (i64, i32) fails { Error } {
+    let bad = wrong("not an RFC 3339 timestamp")
+    if text.len() < 20 { fail bad }
+    if text.byte(4) != '-' || text.byte(7) != '-' || text.byte(10) != 'T' || text.byte(13) != ':' || text.byte(16) != ':' { fail bad }
+    let year = number_at(text, 0, 4) ?? fail bad
+    let month = number_at(text, 5, 2) ?? fail bad
+    let day = number_at(text, 8, 2) ?? fail bad
+    let hour = number_at(text, 11, 2) ?? fail bad
+    let minute = number_at(text, 14, 2) ?? fail bad
+    let second = number_at(text, 17, 2) ?? fail bad
+    if month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59 { fail bad }
+    if day > days_in(year, month) { fail bad }
+    let (nanos, at) = parse_fraction(text, 19) ?? fail bad
+    let offset: i64 = 0
+    if at + 1 == text.len() && text.byte(at) == 'Z' {
+        offset = 0
+    } else if at + 6 == text.len() && (text.byte(at) == '+' || text.byte(at) == '-') && text.byte(at + 3) == ':' {
+        let hours = number_at(text, at + 1, 2) ?? fail bad
+        let minutes = number_at(text, at + 4, 2) ?? fail bad
+        if hours > 23 || minutes > 59 { fail bad }
+        let size = (hours * 3_600 + minutes * 60).to_i64()
+        offset = if text.byte(at) == '-' { -size } else { size }
+    } else {
+        fail bad
+    }
+    let seconds = days_since_1970(year, month, day) * 86_400 + (hour * 3_600 + minute * 60 + second).to_i64() - offset
+    if seconds < MIN_TIMESTAMP || seconds > MAX_TIMESTAMP { fail wrong("a timestamp outside years 1 to 9999") }
+    (seconds, nanos.to_i32())
+}
+
+/// Seconds and nanoseconds, from decimal seconds and an `s`.
+priv fn parse_duration(text: str) -> (i64, i32) fails { Error } {
+    let bad = wrong("not a duration in seconds, such as \"1.5s\"")
+    let negative = text.starts_with("-")
+    let from: u64 = if negative { 1 } else { 0 }
+    let to = digits_end(text, from)
+    if to == from || (text.byte(from) == '0' && to > from + 1) { fail bad }
+    let (nanos, at) = parse_fraction(text, to) ?? fail bad
+    if at + 1 != text.len() || text.byte(at) != 's' { fail bad }
+    if to - from > 12 { fail wrong("a duration over 10000 years") }
+    let seconds = (number_at(text, from, to - from) ?? fail bad).to_i64()
+    if seconds > MAX_DURATION { fail wrong("a duration over 10000 years") }
+    if negative { (-seconds, -(nanos.to_i32())) } else { (seconds, nanos.to_i32()) }
+}
+
+/// The nanoseconds in an optional `.` and 1 to 9 digits at `at`, and the offset after them.
+priv fn parse_fraction(text: str, at: u64) -> Option<(u64, u64)> {
+    if at >= text.len() || text.byte(at) != '.' { return .Some((0, at)) }
+    let to = digits_end(text, at + 1)
+    let count = to - at - 1
+    if count == 0 || count > 9 { return .None }
+    let nanos = number_at(text, at + 1, count) ?? 0
+    for _ in count..9 { nanos *= 10 }
+    .Some((nanos, to))
+}
+
+/// The number written in `count` digits at `from`. `count` is at most 18.
+priv fn number_at(text: str, from: u64, count: u64) -> Option<u64> {
+    if from + count > text.len() { return .None }
+    let out: u64 = 0
+    for i in from..from + count {
+        let c = text.byte(i)
+        if c < '0' || c > '9' { return .None }
+        out = out * 10 + (c - '0').to_u64()
+    }
+    .Some(out)
+}
+
+priv fn is_leap(year: u64) -> bool { year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) }
+
+priv fn days_in(year: u64, month: u64) -> u64 {
+    match month { 2 => if is_leap(year) { 29 } else { 28 }, 4 | 6 | 9 | 11 => 30, _ => 31 }
+}
+
+priv fn days_since_1970(year: u64, month: u64, day: u64) -> i64 {
+    // Whole years before this one, counted from year 1; year 0 is a leap year before that.
+    let before = if year == 0 { 0 } else { year - 1 }
+    let days = before * 365 + before / 4 - before / 100 + before / 400 + day - 1
+    for m in 1..month { days += days_in(year, m) }
+    let year_0: i64 = if year == 0 { 366 } else { 0 }
+    days.to_i64() - year_0 + MIN_TIMESTAMP / 86_400
+}
+
+/// A field mask path's JSON spelling. Fails when the way back wouldn't give `path`.
+priv fn camel_path(path: str) -> str fails { Error } {
+    let bad = Error { reason: "field mask path \"${path}\" has no JSON form" }
+    if !is_path(path) { fail bad }
+    let out: str = ""
+    let upper = false
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if (c >= 'A' && c <= 'Z') || (upper && !(c >= 'a' && c <= 'z')) { fail bad }
+        if c == '_' { upper = true; continue }
+        out.push_byte((if upper { c - 32 } else { c }) & 127)
+        upper = false
+    }
+    if upper { fail bad }
+    out
+}
+
+/// A field mask path from its JSON spelling.
+priv fn snake_path(text: str) -> str fails { Error } {
+    if !is_path(text) || text.contains("_") { fail Error { reason: "bad field mask path \"${text}\"" } }
+    let out: str = ""
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c >= 'A' && c <= 'Z' {
+            out.push("_")
+            out.push_byte(c + 32)
+        } else {
+            out.push_byte(c & 127)
+        }
+    }
+    out
+}
+
+/// Whether `path` is names of ASCII letters, digits and underscores, separated by single dots.
+priv fn is_path(path: str) -> bool {
+    let start = true
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        let digit = c >= '0' && c <= '9'
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+        if c == '.' {
+            if start { return false }
+            start = true
+        } else if letter || (digit && !start) {
+            start = false
+        } else {
+            return false
+        }
+    }
+    !start
+}

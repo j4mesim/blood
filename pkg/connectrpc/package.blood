@@ -1,5 +1,5 @@
-/// `connectrpc`: the Connect RPC protocol over HTTP: unary clients and servers, error codes, JSON
-/// errors, metadata and timeouts. `bproto --connect` generates typed clients and servers over it.
+/// `connectrpc`: the Connect RPC protocol over HTTP: unary clients and servers, binary and
+/// JSON messages, errors, metadata and timeouts. `bproto --connect` generates typed clients and servers over it.
 Package {
     name: "connectrpc"
     caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]

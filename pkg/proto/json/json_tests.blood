@@ -1,0 +1,323 @@
+/// Tests for ProtoJSON over a hand-written table. The rules are those of protobuf.dev's JSON mapping,
+/// and where it leaves room, Go's `protojson`.
+namespace proto.json;
+
+priv const MESSAGES: [Message; 13] = [
+    Message { name: "t.All", first: 0, count: 26 },
+    Message { name: "t.Small", first: 26, count: 2 },
+    Message { name: "google.protobuf.Any", form: .Any, first: 28, count: 0 },
+    Message { name: "google.protobuf.Timestamp", form: .Timestamp, first: 28, count: 0 },
+    Message { name: "google.protobuf.Duration", form: .Duration, first: 28, count: 0 },
+    Message { name: "google.protobuf.FieldMask", form: .FieldMask, first: 28, count: 0 },
+    Message { name: "google.protobuf.Struct", form: .Struct, first: 28, count: 0 },
+    Message { name: "google.protobuf.Value", form: .Value, first: 28, count: 0 },
+    Message { name: "google.protobuf.ListValue", form: .ListValue, first: 28, count: 0 },
+    Message { name: "google.protobuf.Int64Value", form: .Wrapper, first: 28, count: 1 },
+    Message { name: "google.protobuf.StringValue", form: .Wrapper, first: 29, count: 1 },
+    Message { name: "google.protobuf.Empty", first: 30, count: 0 },
+    Message { name: "t.Numbers", first: 30, count: 8 },
+]
+
+priv const FIELDS: [Field; 38] = [
+    Field { number: 1, name: "id", kind: .Int32 },
+    Field { number: 2, name: "big_id", json: "bigId", kind: .Int64 },
+    Field { number: 3, name: "ratio", kind: .Double },
+    Field { number: 4, name: "ok", kind: .Bool },
+    Field { number: 5, name: "name", kind: .String },
+    Field { number: 6, name: "data", kind: .Bytes },
+    Field { number: 7, name: "color", kind: .Enum(0) },
+    Field { number: 8, name: "small", label: .Explicit, kind: .Message(1) },
+    Field { number: 9, name: "maybe", label: .Explicit, kind: .Int32 },
+    Field { number: 10, name: "nums", label: .Repeated, kind: .Sint32 },
+    Field { number: 11, name: "names", label: .Repeated, kind: .String },
+    Field { number: 12, name: "smalls", label: .Repeated, kind: .Message(1) },
+    Field { number: 13, name: "colors", label: .Repeated, kind: .Enum(0) },
+    Field { number: 14, name: "by_id", json: "byId", label: .Map(.Int64), kind: .Message(1) },
+    Field { number: 15, name: "tones", label: .Map(.String), kind: .Enum(0) },
+    Field { number: 16, name: "flags", label: .Map(.Bool), kind: .Double },
+    Field { number: 17, name: "text", label: .Oneof(0), kind: .String },
+    Field { number: 18, name: "part", label: .Oneof(0), kind: .Message(1) },
+    Field { number: 19, name: "any", label: .Explicit, kind: .Message(2) },
+    Field { number: 20, name: "at", label: .Explicit, kind: .Message(3) },
+    Field { number: 21, name: "took", label: .Explicit, kind: .Message(4) },
+    Field { number: 22, name: "mask", label: .Explicit, kind: .Message(5) },
+    Field { number: 23, name: "object", label: .Explicit, kind: .Message(6) },
+    Field { number: 24, name: "value", label: .Explicit, kind: .Message(7) },
+    Field { number: 25, name: "count", label: .Explicit, kind: .Message(9) },
+    Field { number: 26, name: "self", label: .Explicit, kind: .Message(0) },
+    Field { number: 1, name: "n", kind: .Int32 },
+    Field { number: 2, name: "note", kind: .String },
+    Field { number: 1, name: "value", kind: .Int64 },
+    Field { number: 1, name: "value", kind: .String },
+    Field { number: 1, name: "float", kind: .Float },
+    Field { number: 2, name: "uint32", kind: .Uint32 },
+    Field { number: 3, name: "uint64", kind: .Uint64 },
+    Field { number: 4, name: "sint64", kind: .Sint64 },
+    Field { number: 5, name: "fixed32", label: .Repeated, kind: .Fixed32 },
+    Field { number: 6, name: "fixed64", label: .Repeated, kind: .Fixed64 },
+    Field { number: 7, name: "sfixed32", kind: .Sfixed32 },
+    Field { number: 8, name: "sfixed64", kind: .Sfixed64 },
+]
+
+priv const ENUMS: [Enum; 1] = [Enum { name: "t.Color", first: 0, count: 4 }]
+
+priv const VALUES: [EnumValue; 4] = [
+    EnumValue { name: "NONE", number: 0 },
+    EnumValue { name: "RED", number: 1 },
+    EnumValue { name: "ROUGE", number: 1 },
+    EnumValue { name: "NEG", number: -5 },
+]
+
+priv const NUMBERS: u32 = 12
+
+/// `text` through wire bytes and back, or why it was refused.
+priv fn through(message: u32, text: str) -> str {
+    let schema = Schema { messages: MESSAGES, fields: FIELDS, enums: ENUMS, values: VALUES }
+    match (try from_json(schema, message, text)) {
+        .Ok(wire) => match (try to_json(schema, message, wire)) { .Ok(out) => out, .Err(e) => "unwritable: ${e.message()}" },
+        .Err(e) => e.message(),
+    }
+}
+
+priv fn written(message: u32, wire: [u8]) -> str {
+    match (try to_json(Schema { messages: MESSAGES, fields: FIELDS, enums: ENUMS, values: VALUES }, message, wire)) {
+        .Ok(out) => out,
+        .Err(e) => e.message(),
+    }
+}
+
+priv fn gives(text: str, want: str) {
+    let got = through(0, text)
+    if got != want { dbg("${text} gave ${got}, not ${want}") }
+    assert got == want
+}
+
+priv fn same(text: str) { gives(text, text) }
+
+test "a message keeps its fields, in schema order and under their JSON names" {
+    same("{}")
+    same("{\"id\":-3,\"bigId\":\"9007199254740993\",\"ratio\":0.1,\"ok\":true,\"name\":\"é\\\"\",\"data\":\"AP8=\",\"color\":\"RED\"}")
+    gives(" {\"ok\" : true, \"big_id\": 7, \"id\": \"5\"} ", "{\"id\":5,\"bigId\":\"7\",\"ok\":true}")
+    gives("{\"n\\u0061me\":\"x\"}", "{\"name\":\"x\"}")
+}
+
+test "defaults are left out unless the field tracks presence" {
+    gives("{\"id\":0,\"bigId\":\"0\",\"ratio\":0,\"ok\":false,\"name\":\"\",\"data\":\"\",\"color\":\"NONE\",\"nums\":[],\"byId\":{}}", "{}")
+    same("{\"small\":{},\"maybe\":0}")
+    same("{\"text\":\"\"}")
+    same("{\"ratio\":-0.0}")
+}
+
+test "a default sent on the wire is left out too" {
+    let w = proto.Writer.new()
+    w.present_int32(1, 0)
+    w.present_string(5, "")
+    w.present_int32(9, 0)
+    assert written(0, w.finish()) == "{\"maybe\":0}"
+}
+
+test "null means absent, but not inside an array or a map" {
+    gives("{\"id\":null,\"small\":null,\"nums\":null,\"byId\":null,\"text\":null,\"part\":{},\"at\":null}", "{\"part\":{}}")
+    gives("{\"names\":[null]}", "names: null in an array")
+    gives("{\"byId\":{\"1\":null}}", "byId.\"1\": null in a map")
+}
+
+test "unknown fields and enum names are dropped" {
+    gives("{\"what\":[{\"id\":1}],\"id\":2}", "{\"id\":2}")
+    gives("{\"color\":\"MAUVE\",\"colors\":[\"MAUVE\",\"RED\",9],\"tones\":{\"a\":\"MAUVE\",\"b\":\"NEG\"}}", "{\"colors\":[\"RED\",9],\"tones\":{\"b\":\"NEG\"}}")
+    gives("{\"color\":\"ROUGE\"}", "{\"color\":\"RED\"}")
+}
+
+test "a field, map key or oneof is given once" {
+    gives("{\"big_id\":1,\"bigId\":2}", "bigId: given twice")
+    gives("{\"byId\":{\"1\":{},\"1.0\":{}}}", "byId.\"1.0\": given twice")
+    gives("{\"tones\":{\"a\":1,\"\\u0061\":1}}", "tones.\"a\": given twice")
+    gives("{\"object\":{\"a\":1,\"a\":1}}", "object.\"a\": given twice")
+    gives("{\"text\":\"a\",\"part\":{}}", "part: another member of its oneof is set")
+}
+
+test "a failure names the field at fault" {
+    gives("{\"self\":{\"smalls\":[{},{\"n\":\"x\"}]}}", "self.smalls.n: not a number")
+    gives("{\"self\":{\"byId\":{\"7\":{\"n\":true}}}}", "self.byId.\"7\".n: not a number")
+    gives("{\"id\":1", "malformed JSON at byte 7, expected `,` or `}`")
+    gives("{} {}", "text follows the message")
+    gives("[]", "not an object")
+    gives("null", "not an object")
+    gives("{\"name\":\"\\ud800\"}", "malformed JSON at byte 8, expected str")
+}
+
+test "whole numbers may be written as fractions, exponents and strings" {
+    for text in ["1e2", "\"1e2\"", "100.0", "0.001E+5", "1000e-1", "\"100\""] { gives("{\"id\":${text}}", "{\"id\":100}") }
+    for text in ["1.5", "1e-1", "\"0.5\""] { gives("{\"id\":${text}}", "id: not a whole number") }
+    for text in ["\"\"", "\"01\"", "\"+1\"", "\" 1\"", "\"1 \"", "\"1.\"", "\".5\"", "\"1e\"", "\"0x1\"", "\"NaN\"", "true", "{}"] {
+        gives("{\"id\":${text}}", "id: not a number")
+    }
+    gives("{\"id\":0e99999999999999999999}", "{}")
+    gives("{\"id\":-0}", "{}")
+}
+
+test "numbers stop at their type's limits" {
+    same("{\"id\":-2147483648,\"bigId\":\"-9223372036854775808\"}")
+    same("{\"id\":2147483647,\"bigId\":\"9223372036854775807\"}")
+    for text in ["2147483648", "-2147483649", "1e99999999999999999999", "18446744073709551616"] {
+        gives("{\"id\":${text}}", "id: out of range")
+    }
+    gives("{\"bigId\":9223372036854775808}", "bigId: out of range")
+    gives("{\"bigId\":\"-9223372036854775809\"}", "bigId: out of range")
+    let most = "{\"uint32\":4294967295,\"uint64\":\"18446744073709551615\",\"sint64\":\"-9223372036854775808\",\"fixed32\":[4294967295,1],\"fixed64\":[\"18446744073709551615\",\"1\"],\"sfixed32\":-2147483648,\"sfixed64\":\"-9223372036854775808\"}"
+    assert through(NUMBERS, most) == most
+    assert through(NUMBERS, "{\"uint32\":4294967296}") == "uint32: out of range"
+    assert through(NUMBERS, "{\"uint64\":-1}") == "uint64: out of range"
+    assert through(NUMBERS, "{\"uint64\":18446744073709551616}") == "uint64: out of range"
+}
+
+test "floats have names for what JSON numbers can't say" {
+    for text in ["\"NaN\"", "\"Infinity\"", "\"-Infinity\"", "1.5", "1e+21"] { same("{\"ratio\":${text}}") }
+    assert through(NUMBERS, "{\"float\":\"-Infinity\"}") == "{\"float\":\"-Infinity\"}"
+    assert through(NUMBERS, "{\"float\":0.1}") == "{\"float\":0.1}"
+    assert through(NUMBERS, "{\"float\":3.5e38}") == "float: out of range for float"
+    gives("{\"ratio\":1e400}", "ratio: out of range for double")
+    gives("{\"ratio\":\"inf\"}", "ratio: not a number")
+}
+
+test "bytes take either base64 alphabet, padded or not" {
+    for text in ["-_8=", "-_8", "+/8=", "+/8"] { gives("{\"data\":\"${text}\"}", "{\"data\":\"+/8=\"}") }
+    for text in ["Q", "Q===", "QQ=", "QQ==QQ==", "Q Q=", "-/8="] { gives("{\"data\":\"${text}\"}", "data: not base64") }
+}
+
+test "timestamps are UTC, from any offset, in years 1 to 9999" {
+    same("{\"at\":\"1970-01-01T00:00:00Z\"}")
+    same("{\"at\":\"0001-01-01T00:00:00Z\"}")
+    same("{\"at\":\"9999-12-31T23:59:59.999999999Z\"}")
+    same("{\"at\":\"2000-02-29T12:34:56.120Z\"}")
+    gives("{\"at\":\"2024-03-01T00:30:00.10+01:00\"}", "{\"at\":\"2024-02-29T23:30:00.100Z\"}")
+    gives("{\"at\":\"1969-12-31T23:59:59.000001-00:30\"}", "{\"at\":\"1970-01-01T00:29:59.000001Z\"}")
+    gives("{\"at\":\"0000-12-31T23:59:59-00:01\"}", "{\"at\":\"0001-01-01T00:00:59Z\"}")
+    for text in ["0001-01-01T00:00:00+00:01", "9999-12-31T23:59:59-00:01"] {
+        gives("{\"at\":\"${text}\"}", "at: a timestamp outside years 1 to 9999")
+    }
+    for text in [
+        "", "2023-02-29T00:00:00Z", "1900-02-29T00:00:00Z", "2024-04-31T00:00:00Z", "2024-13-01T00:00:00Z", "2024-01-00T00:00:00Z",
+        "2024-01-01T24:00:00Z", "2024-01-01T00:60:00Z", "2024-01-01T00:00:60Z", "2024-01-01T00:00:00", "2024-01-01 00:00:00Z",
+        "2024-01-01T00:00:00z", "2024-01-01T00:00:00.Z", "2024-01-01T00:00:00.1234567891Z", "2024-01-01T00:00:00+24:00",
+        "2024-01-01T00:00:00+0100", "2024-01-01T00:00:00Z ", "éééééééééé",
+    ] { gives("{\"at\":\"${text}\"}", "at: not an RFC 3339 timestamp") }
+}
+
+test "durations are seconds with up to nine decimals" {
+    for text in ["0s", "1s", "-1.500s", "-0.000000001s", "315576000000s", "0.000120s"] { same("{\"took\":\"${text}\"}") }
+    for text in ["", "s", "1", "1.s", ".5s", "01s", "+1s", "1.1234567891s", "1S", "1e2s", "-s"] {
+        gives("{\"took\":\"${text}\"}", "took: not a duration in seconds, such as \"1.5s\"")
+    }
+    gives("{\"took\":\"315576000001s\"}", "took: a duration over 10000 years")
+    gives("{\"took\":\"99999999999999999999999s\"}", "took: a duration over 10000 years")
+}
+
+test "a field mask is comma-separated camelCase paths" {
+    same("{\"mask\":\"\"}")
+    same("{\"mask\":\"a,fooBar.x1\"}")
+    for text in [",", "a..b", "foo_bar", "a b", "é", "1a", "a."] {
+        assert through(0, "{\"mask\":\"${text}\"}").starts_with("mask: bad field mask path \"")
+    }
+    for path in ["fooBar", "a__b", "a_1", "a_", "é", ""] {
+        let w = proto.Writer.new()
+        w.present_string(1, path)
+        assert written(5, w.view_of()) == "field mask path \"${path}\" has no JSON form"
+    }
+}
+
+test "a struct, value and list are plain JSON" {
+    same("{\"object\":{\"a\":null,\"b\":[1.5,\"x\",true,{},[]]},\"value\":null}")
+    same("{\"value\":{\"a\":1.5}}")
+    assert through(8, "[1,[2.5]]") == "[1.0,[2.5]]"
+    assert written(7, []) == "a Value that holds nothing"
+    let w = proto.Writer.new()
+    w.present_double(2, std.f64.from_bits(0x7ff8_0000_0000_0000))
+    assert written(7, w.view_of()) == "a Value can't hold NaN"
+}
+
+test "a wrapper is its value" {
+    gives("{\"count\":7}", "{\"count\":\"7\"}")
+    gives("{\"count\":0}", "{\"count\":\"0\"}")
+    assert through(10, "\"\"") == "\"\""
+}
+
+test "an Any carries its type's name" {
+    same("{\"any\":{}}")
+    gives("{\"any\":{\"n\":5,\"@type\":\"x/t.Small\"}}", "{\"any\":{\"@type\":\"x/t.Small\",\"n\":5}}")
+    same("{\"any\":{\"@type\":\"x/google.protobuf.Duration\",\"value\":\"1s\"}}")
+    same("{\"any\":{\"@type\":\"x/google.protobuf.Any\",\"value\":{\"@type\":\"x/t.Small\",\"n\":1}}}")
+    gives("{\"any\":{\"@type\":\"x/google.protobuf.Empty\",\"value\":{}}}", "{\"any\":{\"@type\":\"x/google.protobuf.Empty\"}}")
+    gives("{\"any\":{\"@type\":\"x/google.protobuf.Duration\"}}", "any: an Any of x/google.protobuf.Duration without a value")
+    gives("{\"any\":{\"@type\":\"x/t.Nope\"}}", "any: @type names a message this schema doesn't have, \"x/t.Nope\"")
+    gives("{\"any\":{\"@type\":\"t.Small\"}}", "any: @type names a message this schema doesn't have, \"t.Small\"")
+    gives("{\"any\":{\"@type\":1}}", "any: @type isn't a string")
+    gives("{\"any\":{\"@type\":\"x/t.Small\",\"n\":1,\"n\":2}}", "any.n: given twice")
+}
+
+test "nesting stops at 100 messages" {
+    let open: str = "{\"self\":"
+    same("${std.text.repeat(open, 100)}{}${std.text.repeat("}", 100)}")
+    let refused = through(0, "${std.text.repeat(open, 101)}{}${std.text.repeat("}", 101)}")
+    assert refused.ends_with(": nested too deeply")
+    let wire: Vec<u8> = []
+    for _ in 0..101 {
+        let w = proto.Writer.new()
+        w.message(26, wire)
+        wire = w.finish()
+    }
+    assert written(0, wire).ends_with(": nested too deeply")
+    let any = "{\"@type\":\"x/google.protobuf.Any\",\"value\":"
+    assert through(2, "${std.text.repeat(any, 110)}{}${std.text.repeat("}", 110)}") == "nested too deeply"
+}
+
+test "wire fields may be split, repeated and out of order" {
+    let w = proto.Writer.new()
+    w.present_string(5, "first")
+    w.message(8, [0x08, 1])
+    w.present_int32(1, 4)
+    w.packed_sint32(10, [1, -1])
+    w.present_sint32(10, 3)
+    w.packed_sint32(10, [2])
+    w.message(8, [0x12, 1, 'x'])
+    w.present_string(5, "last")
+    w.present_uint64(99, 1)
+    assert written(0, w.view_of()) == "{\"id\":4,\"name\":\"last\",\"small\":{\"n\":1,\"note\":\"x\"},\"nums\":[1,-1,3,2]}"
+}
+
+test "the last member of a oneof wins, and forgets what came before it" {
+    let w = proto.Writer.new()
+    w.message(18, [0x08, 1])
+    w.present_string(17, "x")
+    w.message(18, [0x12, 1, 'y'])
+    assert written(0, w.view_of()) == "{\"part\":{\"note\":\"y\"}}"
+    w.present_string(17, "")
+    assert written(0, w.view_of()) == "{\"text\":\"\"}"
+}
+
+test "a map entry may lack either half, and the last of a key wins" {
+    let w = proto.Writer.new()
+    w.message(14, [])
+    w.message(15, [0x0a, 1, 'a', 0x10, 1])
+    w.message(15, [0x0a, 1, 'a'])
+    w.message(16, [0x08, 1])
+    assert written(0, w.view_of()) == "{\"byId\":{\"0\":{}},\"tones\":{\"a\":\"NONE\"},\"flags\":{\"true\":0.0}}"
+}
+
+test "a split Value merges its struct or list" {
+    let w = proto.Writer.new()
+    w.message(6, [0x0a, 2, 0x20, 1])
+    w.present_bool(4, true)
+    w.message(6, [0x0a, 2, 0x20, 0])
+    w.message(6, [0x0a, 2, 0x20, 1])
+    assert written(7, w.view_of()) == "[false,true]"
+}
+
+test "damaged wire bytes are refused" {
+    assert written(0, [0x08]).starts_with("malformed Protobuf: ")
+    assert written(0, [0x52, 1, 0x80]).starts_with("nums: malformed Protobuf: ")
+    assert written(NUMBERS, [0x2a, 3, 1, 2, 3]).starts_with("fixed32: malformed Protobuf: ")
+    assert written(0, [0x2a, 1, 0xff]).starts_with("malformed Protobuf: ")
+    assert written(3, [0x10, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1]) == "a timestamp's nanos outside 0 to 999999999"
+    assert written(4, [0x08, 1, 0x10, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1]) == "a duration whose parts differ in sign"
+}

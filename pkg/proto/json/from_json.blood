@@ -1,0 +1,282 @@
+/// JSON to wire bytes, in one pass over the text.
+namespace proto.json;
+
+/// The wire bytes of the `message`th message, given as JSON. Unknown fields are dropped, as Connect's
+/// own libraries do. A repeated field name, or two members of one oneof, is an error.
+pub fn from_json(schema: Schema, message: u32, text: [u8]) -> Vec<u8> fails { Error } {
+    try { read_whole(schema, message, text)? } catch {
+        Error { path, reason } => fail Error { path, reason },
+        std.json.Bad { at, expected, .. } => fail Error { reason: "malformed JSON at byte ${at}, expected ${expected}" },
+    }
+}
+
+priv fn read_whole(s: Schema, message: u32, text: [u8]) -> Vec<u8> fails { Error, std.json.Bad } {
+    let p = std.json.Pull.with_surrogates(text, .Reject)
+    let w = proto.Writer.new()
+    read_message(s, message, mut p, mut w, 0)?
+    if !p.at_end() { fail wrong("text follows the message") }
+    w.finish()
+}
+
+/// Reads the value at `p` as a message, and writes that message's fields.
+priv fn read_message(s: Schema, message: u32, mut p: std.json.Pull, mut w: proto.Writer, depth: u64) fails { Error, std.json.Bad } {
+    if depth > MAX_DEPTH { fail wrong("nested too deeply") }
+    match form_of(s, message) {
+        .Fields => read_fields(s, message, mut p, mut w, depth)?,
+        .Any => read_any(s, mut p, mut w, depth)?,
+        .Struct => read_struct(mut p, mut w, depth)?,
+        .Value => read_value(mut p, mut w, depth)?,
+        .ListValue => read_list(mut p, mut w, depth)?,
+        .Wrapper => {
+            let f = s.messages[message.to_u64()].first.to_u64()
+            read_single(s, s.fields[f], mut p, mut w, depth)?
+        },
+        .Timestamp => {
+            let (seconds, nanos) = parse_timestamp(read_text(mut p, "a timestamp")?)?
+            w.int64(1, seconds)
+            w.int32(2, nanos)
+        },
+        .Duration => {
+            let (seconds, nanos) = parse_duration(read_text(mut p, "a duration")?)?
+            w.int64(1, seconds)
+            w.int32(2, nanos)
+        },
+        .FieldMask => {
+            let text = read_text(mut p, "a field mask")?
+            if !text.is_empty() {
+                for path in text.split(",") { w.present_string(1, snake_path(path)?) }
+            }
+        },
+    }
+}
+
+priv fn read_text(mut p: std.json.Pull, what: str) -> str fails { Error, std.json.Bad } {
+    if p.peek_kind()? != .Str { fail Error { reason: "not ${what}" } }
+    p.read_str()?
+}
+
+priv fn enter_object(mut p: std.json.Pull) fails { Error, std.json.Bad } {
+    if p.peek_kind()? != .Object { fail wrong("not an object") }
+    p.enter_object()?
+}
+
+priv fn enter_array(mut p: std.json.Pull) fails { Error, std.json.Bad } {
+    if p.peek_kind()? != .Array { fail wrong("not an array") }
+    p.enter_array()?
+}
+
+priv fn skip(mut p: std.json.Pull) fails { std.json.Bad } { p.skip_value()? }
+
+/// The next member's key, decoded.
+priv fn next_key(mut p: std.json.Pull) -> Option<str> fails { std.json.Bad } {
+    let raw = p.next_field_key()?
+    match raw {
+        .Some(key) => .Some(std.json.key_str(key)?),
+        .None => .None,
+    }
+}
+
+/// The row of the field `key` names, by its JSON name or its original one.
+priv fn find_field(s: Schema, message: u32, key: str) -> Option<u64> {
+    let first = s.messages[message.to_u64()].first.to_u64()
+    for i in first..first + s.messages[message.to_u64()].count.to_u64() {
+        if s.fields[i].name == key || (!s.fields[i].json.is_empty() && s.fields[i].json == key) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn read_fields(s: Schema, message: u32, mut p: std.json.Pull, mut w: proto.Writer, depth: u64) fails { Error, std.json.Bad } {
+    let first = s.messages[message.to_u64()].first.to_u64()
+    let count = s.messages[message.to_u64()].count.to_u64()
+    enter_object(mut p)?
+    // Which fields have been read, then which oneofs.
+    let seen = Vec.filled<bool>(count * 2, false)
+    while next_key(mut p)? is .Some(key) {
+        let .Some(row) = find_field(s, message, key) else {
+            skip(mut p)?
+            continue
+        }
+        if seen[row - first] { fail within(key, "", "given twice") }
+        seen[row - first] = true
+        let f = s.fields[row]
+        let null = p.peek_kind()? == .Null
+        if null && (f.label is .Repeated || f.label is .Map(_) || !holds_null(s, f.kind)) {
+            skip(mut p)?
+            continue
+        }
+        if f.label is .Oneof(n) {
+            if seen[count + n.to_u64()] { fail within(key, "", "another member of its oneof is set") }
+            seen[count + n.to_u64()] = true
+        }
+        try { read_field(s, f, mut p, mut w, depth)? } catch {
+            Error { path, reason } => fail within(key, path, reason),
+            _ => ?,
+        }
+    }
+}
+
+priv fn read_field(s: Schema, f: Field, mut p: std.json.Pull, mut w: proto.Writer, depth: u64) fails { Error, std.json.Bad } {
+    match f.label {
+        .Repeated => read_repeated(s, f, mut p, mut w, depth)?,
+        .Map(key) => read_map(s, f, key, mut p, mut w, depth)?,
+        .Implicit | .Explicit | .Oneof(_) => read_single(s, f, mut p, mut w, depth)?,
+    }
+}
+
+priv fn read_single(s: Schema, f: Field, mut p: std.json.Pull, mut w: proto.Writer, depth: u64) fails { Error, std.json.Bad } {
+    let implicit = f.label is .Implicit
+    match f.kind {
+        .String => {
+            let text = read_text(mut p, "a string")?
+            if !(implicit && text.is_empty()) { w.present_string(f.number, text) }
+        },
+        .Bytes => {
+            let bytes = parse_bytes(read_text(mut p, "a base64 string")?)?
+            if !(implicit && bytes.is_empty()) { w.present_bytes(f.number, bytes) }
+        },
+        .Message(m) => {
+            let inner = proto.Writer.new()
+            read_message(s, m, mut p, mut inner, depth + 1)?
+            w.message(f.number, inner.view_of())
+        },
+        _ => {
+            if read_raw(s, f.kind, mut p)? is .Some(raw) {
+                if !(implicit && is_default(f.kind, raw)) { write_raw(f.number, f.kind, raw, mut w) }
+            }
+        },
+    }
+}
+
+priv fn write_raw(number: proto.FieldNumber, kind: Kind, raw: u64, mut w: proto.Writer) {
+    match width_of(kind) {
+        .Some(.Varint) => w.present_uint64(number, raw),
+        .Some(.Four) => w.present_fixed32(number, raw.to_u32()),
+        .Some(.Eight) => w.present_fixed64(number, raw),
+        .None => (),
+    }
+}
+
+priv fn read_repeated(s: Schema, f: Field, mut p: std.json.Pull, mut w: proto.Writer, depth: u64) fails { Error, std.json.Bad } {
+    enter_array(mut p)?
+    let one = Field { number: f.number, name: "", label: .Explicit, kind: f.kind }
+    let packed = proto.Writer.new()
+    while p.next_elem_kind()? is .Some(token) {
+        if token == .Null && !holds_null(s, f.kind) { fail wrong("null in an array") }
+        let .Some(width) = width_of(f.kind) else {
+            read_single(s, one, mut p, mut w, depth)?
+            continue
+        }
+        if read_raw(s, f.kind, mut p)? is .Some(raw) {
+            match width {
+                .Varint => packed.raw_varint(raw),
+                .Four => push_little_endian(mut packed, raw, 4),
+                .Eight => push_little_endian(mut packed, raw, 8),
+            }
+        }
+    }
+    if packed.len() > 0 { w.message(f.number, packed.view_of()) }
+}
+
+priv fn push_little_endian(mut w: proto.Writer, raw: u64, count: u64) {
+    for i in 0..count { w.raw([(raw >> (i * 8) & 0xff).to_u8()]) }
+}
+
+priv fn read_map(s: Schema, f: Field, key_kind: Kind, mut p: std.json.Pull, mut w: proto.Writer, depth: u64) fails { Error, std.json.Bad } {
+    enter_object(mut p)?
+    let seen: std.Set<str> = std.Set.new<str>()
+    let value = Field { number: 2, name: "", label: .Explicit, kind: f.kind }
+    while next_key(mut p)? is .Some(key) {
+        let entry = proto.Writer.new()
+        // Two spellings of one number are the same key.
+        let same: str = key.clone()
+        if key_kind == .String {
+            entry.present_string(1, key)
+        } else {
+            let raw = try { parse_key(key_kind, key)? } catch { Error { path, reason } => fail within("\"${key}\"", path, reason) }
+            write_raw(1, key_kind, raw, mut entry)
+            same = "${raw}"
+        }
+        if !seen.insert(same) { fail within("\"${key}\"", "", "given twice") }
+        let null = p.peek_kind()? == .Null
+        if null && !holds_null(s, f.kind) { fail within("\"${key}\"", "", "null in a map") }
+        let before = entry.len()
+        try { read_single(s, value, mut p, mut entry, depth)? } catch {
+            Error { path, reason } => fail within("\"${key}\"", path, reason),
+            _ => ?,
+        }
+        // Nothing written means an unknown enum name, whose entry is dropped.
+        if entry.len() > before { w.message(f.number, entry.view_of()) }
+    }
+}
+
+priv fn read_any(s: Schema, mut p: std.json.Pull, mut w: proto.Writer, depth: u64) fails { Error, std.json.Bad } {
+    if p.peek_kind()? != .Object { fail wrong("not an object") }
+    // "@type" may come last, so it's looked up before the rest is read.
+    let text = p.read_raw()?
+    let object = std.json.Cursor.new(text)
+    // Without a type the rest is unknown fields, so it's an empty Any.
+    let .Some(at) = object.get_field("@type")? else { return }
+    let url = at.as_str() ?? fail wrong("@type isn't a string")
+    let message = resolve(s, url)?
+    let inner = proto.Writer.new()
+    if form_of(s, message) == .Fields {
+        let fields = std.json.Pull.with_surrogates(text, .Reject)
+        read_message(s, message, mut fields, mut inner, depth + 1)?
+    } else {
+        let .Some(value) = object.get_field("value")? else { fail wrong("an Any of ${url} without a value") }
+        let one = std.json.Pull.with_surrogates(value.raw()?, .Reject)
+        read_message(s, message, mut one, mut inner, depth + 1)?
+    }
+    w.string(1, url)
+    w.bytes(2, inner.view_of())
+}
+
+priv fn read_struct(mut p: std.json.Pull, mut w: proto.Writer, depth: u64) fails { Error, std.json.Bad } {
+    if depth > MAX_DEPTH { fail wrong("nested too deeply") }
+    enter_object(mut p)?
+    let seen: std.Set<str> = std.Set.new<str>()
+    while next_key(mut p)? is .Some(key) {
+        if !seen.insert(key.clone()) { fail within("\"${key}\"", "", "given twice") }
+        let value = proto.Writer.new()
+        read_value(mut p, mut value, depth + 1)?
+        let entry = proto.Writer.new()
+        entry.present_string(1, key)
+        entry.message(2, value.view_of())
+        w.message(1, entry.view_of())
+    }
+}
+
+priv fn read_list(mut p: std.json.Pull, mut w: proto.Writer, depth: u64) fails { Error, std.json.Bad } {
+    if depth > MAX_DEPTH { fail wrong("nested too deeply") }
+    enter_array(mut p)?
+    while p.next_elem_kind()? is .Some(_) {
+        let value = proto.Writer.new()
+        read_value(mut p, mut value, depth + 1)?
+        w.message(1, value.view_of())
+    }
+}
+
+priv fn read_value(mut p: std.json.Pull, mut w: proto.Writer, depth: u64) fails { Error, std.json.Bad } {
+    match p.peek_kind()? {
+        .Null => {
+            skip(mut p)?
+            w.present_enum_i32(1, 0)
+        },
+        .Number => {
+            let text = std.text.from_utf8_lossy(p.read_raw()?)
+            w.present_double(2, std.f64.from_bits(parse_number(.Double, text)?))
+        },
+        .Str => w.present_string(3, read_text(mut p, "a string")?),
+        .Bool => w.present_bool(4, p.read_bool()?),
+        .Object => {
+            let inner = proto.Writer.new()
+            read_struct(mut p, mut inner, depth + 1)?
+            w.message(5, inner.view_of())
+        },
+        .Array => {
+            let inner = proto.Writer.new()
+            read_list(mut p, mut inner, depth + 1)?
+            w.message(6, inner.view_of())
+        },
+    }
+}

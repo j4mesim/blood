@@ -2,6 +2,63 @@
 
 namespace warehouse.inventory.v2.connect;
 
+// What JSON messages need: the fields of every message this file declares or imports.
+
+priv const CATALOG_JSON_MESSAGES: [proto.json.Message; 5] = [
+    proto.json.Message { name: "warehouse.inventory.v2.Item", first: 0, count: 21 },
+    proto.json.Message { name: "warehouse.inventory.v2.Item.Shelf", first: 21, count: 2 },
+    proto.json.Message { name: "warehouse.inventory.v2.KeywordFields", first: 23, count: 3 },
+    proto.json.Message { name: "warehouse.inventory.v2.Tree", first: 26, count: 4 },
+    proto.json.Message { name: "warehouse.common.Tag", first: 30, count: 2 },
+]
+
+priv const CATALOG_JSON_FIELDS: [proto.json.Field; 32] = [
+    proto.json.Field { number: 1, name: "id", kind: .String },
+    proto.json.Field { number: 2, name: "quantity", label: .Explicit, kind: .Int32 },
+    proto.json.Field { number: 3, name: "deltas", label: .Repeated, kind: .Sint64 },
+    proto.json.Field { number: 4, name: "checksums", label: .Repeated, kind: .Fixed32 },
+    proto.json.Field { number: 5, name: "weight", kind: .Double },
+    proto.json.Field { number: 6, name: "score", kind: .Float },
+    proto.json.Field { number: 7, name: "blob", kind: .Bytes },
+    proto.json.Field { number: 8, name: "archived", kind: .Bool },
+    proto.json.Field { number: 9, name: "tag", label: .Explicit, kind: .Message(4) },
+    proto.json.Field { number: 10, name: "severity", kind: .Enum(0) },
+    proto.json.Field { number: 11, name: "shelf", label: .Explicit, kind: .Message(1) },
+    proto.json.Field { number: 12, name: "shelves", label: .Repeated, kind: .Message(1) },
+    proto.json.Field { number: 13, name: "by_row", json: "byRow", label: .Map(.Int64), kind: .Message(1) },
+    proto.json.Field { number: 14, name: "type", label: .Oneof(0), kind: .String },
+    proto.json.Field { number: 15, name: "service", label: .Oneof(0), kind: .Bytes },
+    proto.json.Field { number: 17, name: "severities", label: .Repeated, kind: .Enum(0) },
+    proto.json.Field { number: 18, name: "notes", label: .Repeated, kind: .String },
+    proto.json.Field { number: 19, name: "blobs", label: .Repeated, kind: .Bytes },
+    proto.json.Field { number: 20, name: "nickname", label: .Explicit, kind: .String },
+    proto.json.Field { number: 21, name: "fallback", label: .Explicit, kind: .Enum(0) },
+    proto.json.Field { number: 22, name: "flags", label: .Map(.Bool), kind: .String },
+    proto.json.Field { number: 1, name: "code", kind: .String },
+    proto.json.Field { number: 2, name: "row", kind: .Int32 },
+    proto.json.Field { number: 1, name: "type", kind: .String },
+    proto.json.Field { number: 2, name: "match", kind: .String },
+    proto.json.Field { number: 3, name: "service", kind: .Uint64 },
+    proto.json.Field { number: 1, name: "id", kind: .Uint64 },
+    proto.json.Field { number: 2, name: "parent", label: .Explicit, kind: .Message(3) },
+    proto.json.Field { number: 3, name: "children", label: .Repeated, kind: .Message(3) },
+    proto.json.Field { number: 4, name: "next", label: .Oneof(0), kind: .Message(3) },
+    proto.json.Field { number: 1, name: "key", kind: .String },
+    proto.json.Field { number: 2, name: "value", kind: .String },
+]
+
+priv const CATALOG_JSON_ENUMS: [proto.json.Enum; 1] = [
+    proto.json.Enum { name: "warehouse.common.Severity", first: 0, count: 5 },
+]
+
+priv const CATALOG_JSON_VALUES: [proto.json.EnumValue; 5] = [
+    proto.json.EnumValue { name: "SEVERITY_UNSPECIFIED", number: 0 },
+    proto.json.EnumValue { name: "SEVERITY_LOW", number: 1 },
+    proto.json.EnumValue { name: "SEVERITY_WARN", number: 2 },
+    proto.json.EnumValue { name: "SEVERITY_WARNING", number: 2 },
+    proto.json.EnumValue { name: "SEVERITY_HIGH", number: 3 },
+]
+
 // Not generated: `Watch` streams, which connectrpc doesn't support yet.
 
 /// The server side of `warehouse.inventory.v2.Catalog`: provide a layer of it, and answer its routes with
@@ -24,7 +81,8 @@ pub fn serve_catalog(
 ) -> std.Option<http.Response> needs { Catalog, std.sys.Clock } {
     let .Some(route) = req.route_pattern() else { return .None }
     if route.ends_with("/warehouse.inventory.v2.Catalog/Snapshot") {
-        return .Some(connectrpc.serve_unary(req, options, { call, body => try answer_catalog_snapshot(mut call, body) }))
+        let messages = connectrpc.Messages { schema: proto.json.Schema { messages: CATALOG_JSON_MESSAGES, fields: CATALOG_JSON_FIELDS, enums: CATALOG_JSON_ENUMS, values: CATALOG_JSON_VALUES }, input: 0, output: 3 }
+        return .Some(connectrpc.serve_method(req, options, messages, { call, body => try answer_catalog_snapshot(mut call, body) }))
     }
     .None
 }
@@ -42,6 +100,7 @@ pub fn CatalogClient.snapshot(
     request: warehouse.inventory.v2.Item,
     options: connectrpc.CallOptions = connectrpc.CallOptions {},
 ) -> connectrpc.Reply<warehouse.inventory.v2.Tree> needs { http.Client } fails { connectrpc.CallFailure } {
-    let reply = connectrpc.unary(client.base_url, "warehouse.inventory.v2.Catalog/Snapshot", warehouse.inventory.v2.Item.encode(request), options)?
+    let messages = connectrpc.Messages { schema: proto.json.Schema { messages: CATALOG_JSON_MESSAGES, fields: CATALOG_JSON_FIELDS, enums: CATALOG_JSON_ENUMS, values: CATALOG_JSON_VALUES }, input: 0, output: 3 }
+    let reply = connectrpc.call_method(client.base_url, "warehouse.inventory.v2.Catalog/Snapshot", messages, warehouse.inventory.v2.Item.encode(request), options)?
     connectrpc.decode_reply(move reply, { bytes, limits => try warehouse.inventory.v2.Tree.decode(bytes, limits) })?
 }

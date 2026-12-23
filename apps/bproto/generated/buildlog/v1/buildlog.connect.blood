@@ -2,6 +2,53 @@
 
 namespace buildlog.v1.connect;
 
+// What JSON messages need: the fields of every message this file declares or imports.
+
+priv const BUILD_LOG_JSON_MESSAGES: [proto.json.Message; 8] = [
+    proto.json.Message { name: "buildlog.v1.GetRunRequest", first: 0, count: 1 },
+    proto.json.Message { name: "buildlog.v1.RunSummary", first: 1, count: 4 },
+    proto.json.Message { name: "buildlog.v1.WatchRequest", first: 5, count: 2 },
+    proto.json.Message { name: "buildlog.v1.BuildEvent", first: 7, count: 4 },
+    proto.json.Message { name: "buildlog.v1.ArtifactChunk", first: 11, count: 2 },
+    proto.json.Message { name: "buildlog.v1.UploadReceipt", first: 13, count: 2 },
+    proto.json.Message { name: "buildlog.v1.WorkerFrame", first: 15, count: 3 },
+    proto.json.Message { name: "buildlog.v1.CoordinatorCmd", first: 18, count: 2 },
+]
+
+priv const BUILD_LOG_JSON_FIELDS: [proto.json.Field; 20] = [
+    proto.json.Field { number: 1, name: "run_id", json: "runId", kind: .String },
+    proto.json.Field { number: 1, name: "run_id", json: "runId", kind: .String },
+    proto.json.Field { number: 2, name: "stage", kind: .Enum(0) },
+    proto.json.Field { number: 3, name: "duration_ms", json: "durationMs", label: .Explicit, kind: .Uint64 },
+    proto.json.Field { number: 4, name: "labels", label: .Map(.String), kind: .String },
+    proto.json.Field { number: 1, name: "run_id", json: "runId", kind: .String },
+    proto.json.Field { number: 2, name: "from_seq", json: "fromSeq", kind: .Uint64 },
+    proto.json.Field { number: 1, name: "seq", kind: .Uint64 },
+    proto.json.Field { number: 2, name: "stage", kind: .Enum(0) },
+    proto.json.Field { number: 3, name: "diagnostic", label: .Oneof(0), kind: .String },
+    proto.json.Field { number: 4, name: "passed_tests", json: "passedTests", label: .Oneof(0), kind: .Uint32 },
+    proto.json.Field { number: 1, name: "digest", kind: .String },
+    proto.json.Field { number: 2, name: "data", kind: .Bytes },
+    proto.json.Field { number: 1, name: "digest", kind: .String },
+    proto.json.Field { number: 2, name: "bytes_stored", json: "bytesStored", kind: .Uint64 },
+    proto.json.Field { number: 1, name: "seq", kind: .Uint64 },
+    proto.json.Field { number: 2, name: "worker_id", json: "workerId", kind: .String },
+    proto.json.Field { number: 3, name: "free_slots", json: "freeSlots", kind: .Uint32 },
+    proto.json.Field { number: 1, name: "ack_seq", json: "ackSeq", kind: .Uint64 },
+    proto.json.Field { number: 2, name: "drain", kind: .Bool },
+]
+
+priv const BUILD_LOG_JSON_ENUMS: [proto.json.Enum; 1] = [
+    proto.json.Enum { name: "buildlog.v1.Stage", first: 0, count: 4 },
+]
+
+priv const BUILD_LOG_JSON_VALUES: [proto.json.EnumValue; 4] = [
+    proto.json.EnumValue { name: "STAGE_UNSPECIFIED", number: 0 },
+    proto.json.EnumValue { name: "STAGE_CHECK", number: 1 },
+    proto.json.EnumValue { name: "STAGE_TEST", number: 2 },
+    proto.json.EnumValue { name: "STAGE_EMIT", number: 3 },
+]
+
 // Not generated: `WatchEvents` streams, which connectrpc doesn't support yet.
 // Not generated: `UploadArtifact` streams, which connectrpc doesn't support yet.
 // Not generated: `SyncSession` streams, which connectrpc doesn't support yet.
@@ -26,7 +73,8 @@ pub fn serve_build_log(
 ) -> std.Option<http.Response> needs { BuildLog, std.sys.Clock } {
     let .Some(route) = req.route_pattern() else { return .None }
     if route.ends_with("/buildlog.v1.BuildLog/GetRun") {
-        return .Some(connectrpc.serve_unary(req, options, { call, body => try answer_build_log_get_run(mut call, body) }))
+        let messages = connectrpc.Messages { schema: proto.json.Schema { messages: BUILD_LOG_JSON_MESSAGES, fields: BUILD_LOG_JSON_FIELDS, enums: BUILD_LOG_JSON_ENUMS, values: BUILD_LOG_JSON_VALUES }, input: 0, output: 1 }
+        return .Some(connectrpc.serve_method(req, options, messages, { call, body => try answer_build_log_get_run(mut call, body) }))
     }
     .None
 }
@@ -44,6 +92,7 @@ pub fn BuildLogClient.get_run(
     request: buildlog.v1.GetRunRequest,
     options: connectrpc.CallOptions = connectrpc.CallOptions {},
 ) -> connectrpc.Reply<buildlog.v1.RunSummary> needs { http.Client } fails { connectrpc.CallFailure } {
-    let reply = connectrpc.unary(client.base_url, "buildlog.v1.BuildLog/GetRun", buildlog.v1.GetRunRequest.encode(request), options)?
+    let messages = connectrpc.Messages { schema: proto.json.Schema { messages: BUILD_LOG_JSON_MESSAGES, fields: BUILD_LOG_JSON_FIELDS, enums: BUILD_LOG_JSON_ENUMS, values: BUILD_LOG_JSON_VALUES }, input: 0, output: 1 }
+    let reply = connectrpc.call_method(client.base_url, "buildlog.v1.BuildLog/GetRun", messages, buildlog.v1.GetRunRequest.encode(request), options)?
     connectrpc.decode_reply(move reply, { bytes, limits => try buildlog.v1.RunSummary.decode(bytes, limits) })?
 }

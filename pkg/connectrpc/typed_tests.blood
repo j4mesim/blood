@@ -37,3 +37,109 @@ test "a malformed message blames whoever sent it and keeps the metadata" {
         },
     }
 }
+
+priv const MESSAGES: [proto.json.Message; 2] = [
+    proto.json.Message { name: "t.Ask", first: 0, count: 1 },
+    proto.json.Message { name: "t.Answer", form: .Duration, first: 1, count: 0 },
+]
+priv const FIELDS: [proto.json.Field; 1] = [proto.json.Field { number: 1, name: "pet_id", json: "petId", kind: .Int32 }]
+priv const ENUMS: [proto.json.Enum; 0] = []
+priv const VALUES: [proto.json.EnumValue; 0] = []
+
+/// Answers with as many seconds as the pet's id, and -1 can't be answered: its nanos have the wrong sign.
+priv fn answer(body: [u8]) -> Vec<u8> fails { Error } {
+    let id = decode_request(body, { bytes, limits => try pet_id(bytes, limits) })?
+    if id == 404 { fail Error.new(.NotFound, "no pet") }
+    let w = proto.Writer.new()
+    w.int64(1, id)
+    if id < 0 { w.int32(2, 1) }
+    w.finish()
+}
+
+priv fn pet_id(bytes: [u8], limits: proto.Options) -> i64 fails { proto.Error } {
+    let r = proto.Reader.new(bytes, limits)?
+    let id: i64 = 0
+    while r.next(bytes)? is .Some(f) { id = r.int64(bytes, f)? }
+    id
+}
+
+priv layer Pets: http.App needs { std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Post, "/t.Pets/Get", 0)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let messages = Messages { schema: proto.json.Schema { messages: MESSAGES, fields: FIELDS, enums: ENUMS, values: VALUES }, input: 0, output: 1 }
+        serve_method(req, ServerOptions { max_request_bytes: 40 }, messages, { _call, body => try answer(body) })
+    }
+}
+
+priv fn ask(content_type: str, body: str) -> http.Response needs { std.sys.Clock } {
+    provide { Pets } { http.call(.Post, "/t.Pets/Get", "content-type: ${content_type}\r\n", body) }
+}
+
+priv fn error_of(res: http.Response) -> str {
+    match Error.from_json(res.body.as_bytes(), .Unknown) { .Some(e) => "${res.status} ${e.message}", .None => "${res.status}" }
+}
+
+test "a method answers in the codec it was asked in" {
+    provide { std.sys.Clock.Test } {
+        for kind in ["application/json", "Application/JSON; charset=utf-8", "application/json;charset=\"UTF-8\"; x=y"] {
+            let res = ask(kind, "{\"petId\":3}")
+            assert res.status == 200
+            assert res.content_type == "application/json"
+            assert res.body.as_bytes() == b"\"3s\""
+        }
+        let binary = ask("application/proto", "\u{8}\u{3}")
+        assert binary.content_type == "application/proto"
+        assert binary.body.as_bytes() == [0x08, 3]
+        for kind in ["application/json; charset=latin1", "text/json", "application/json5", ""] {
+            let res = ask(kind, "{}")
+            assert res.status == 415
+            assert res.header("accept-post") == .Some("application/proto, application/json")
+        }
+    }
+}
+
+test "a JSON message that can't be read or written says why" {
+    provide { std.sys.Clock.Test } {
+        assert error_of(ask("application/json", "{\"petId\":\"x\"}")) == "400 malformed request message: petId: not a number"
+        assert error_of(ask("application/json", "")).starts_with("400 malformed request message: malformed JSON at byte 0")
+        assert error_of(ask("application/json", "{\"petId\":-1}")) == "500 can't write the response as JSON: a duration whose parts differ in sign"
+        assert error_of(ask("application/json", "{\"petId\":404}")) == "404 no pet"
+        assert error_of(ask("application/json", "{\"petId\":1}                                  ")).starts_with("429 ")
+    }
+}
+
+/// What a client that sends JSON makes of a 200 response.
+priv fn call_json(message: [u8], content_type: str, body: str) -> Result<Reply<Vec<u8>>, CallFailure> fails { http.InvalidHeader } {
+    let headers = http.ClientHeaders.new()
+    headers.append("content-type", content_type)?
+    headers.append("x-a", "1")?
+    let bytes: [u8] = body
+    let config = http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Post, .Exact { path: "/t.Pets/Get" }, 200, move headers, bytes.to_vec()))
+    let messages = Messages { schema: proto.json.Schema { messages: MESSAGES, fields: FIELDS, enums: ENUMS, values: VALUES }, input: 0, output: 1 }
+    provide { http.Client.Stub(config) } {
+        try call_method("https://a.test", "t.Pets/Get", messages, message.to_vec(), CallOptions { codec: .Json })
+    }
+}
+
+test "a JSON reply comes back as binary, or names what was wrong with it" {
+    match call_json([0x08, 3], "application/json", "\"5s\"")? {
+        .Ok(reply) => {
+            assert reply.message == [0x08, 5]
+            assert reply.headers.get("x-a") == .Some("1")
+        },
+        .Err(_) => assert false,
+    }
+    match call_json([], "application/json", "\"5\"")? {
+        .Ok(_) => assert false,
+        .Err(e) => {
+            assert e.error.code == .Internal
+            assert e.error.message.starts_with("malformed response message: not a duration")
+            assert e.headers.get("x-a") == .Some("1")
+        },
+    }
+    for (kind, code) in [("application/proto", Code.Internal), ("application/json; charset=latin1", Code.Internal), ("text/html", Code.Unknown)] {
+        match call_json([], kind, "\"5s\"")? { .Ok(_) => assert false, .Err(e) => assert e.error.code == code }
+    }
+    match call_json([0x08], "application/json", "\"5s\"")? { .Ok(_) => assert false, .Err(e) => assert e.error.code == .InvalidArgument }
+}

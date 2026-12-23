@@ -10,6 +10,8 @@ pub struct CallOptions {
     pub timeout_ms: Option<u64> = .None,
     /// The largest response message, in bytes. Past it a call fails `ResourceExhausted`.
     pub max_response_bytes: u64 = 4_194_304,
+    /// How messages travel. JSON is larger and slower, and readable in a proxy's logs.
+    pub codec: Codec = .Proto,
 }
 
 /// A successful call: the message and the response's metadata. [[unary]] returns the message's bytes,
@@ -28,7 +30,8 @@ pub struct CallFailure {
     pub trailers: http.ClientHeaders = http.ClientHeaders.new(),
 }
 
-/// Calls `procedure` (`acme.v1.PetService/GetPet`) at `base_url` with an encoded message.
+/// Calls `procedure` (`acme.v1.PetService/GetPet`) at `base_url` with a message already encoded in
+/// `options.codec`, and returns the answer in the same codec.
 /// Every failure carries a Connect code, whether the server sent it, a proxy answered instead, or
 /// the network failed. Cancelling the enclosing task scope ends the call with `Canceled`.
 pub fn unary(
@@ -46,7 +49,7 @@ pub fn unary(
     let (headers, trailers) = try { split_trailers(res.headers)? } catch {
         e => fail CallFailure { error: Error.new(.Internal, std.text.show(e)) },
     }
-    match response_error(res) {
+    match response_error(res, options.codec) {
         .Some(error) => fail CallFailure { error, headers, trailers },
         .None => {
             let http.ClientResponse { body, .. } = move res
@@ -66,7 +69,7 @@ priv fn request(
         .with_bytes_body(move message)
         .with_max_response_bytes(options.max_response_bytes)
     req.headers = options.headers.clone()
-    req.headers.set("content-type", CONTENT_TYPE_PROTO)?
+    req.headers.set("content-type", options.codec.content_type())?
     req.headers.set("accept-encoding", "identity")?
     req.headers.set(HEADER_VERSION, PROTOCOL_VERSION)?
     if options.timeout_ms is .Some(ms) {
@@ -79,7 +82,7 @@ priv fn request(
 }
 
 /// The error in `res`, or `None` when it holds a message.
-priv fn response_error(res: http.ClientResponse) -> Option<Error> {
+priv fn response_error(res: http.ClientResponse, codec: Codec) -> Option<Error> {
     let content_type = res.header("content-type") ?? ""
     let encoding = res.header("content-encoding") ?? "identity"
     if !encoding.eq_ignore_ascii_case("identity") {
@@ -92,9 +95,10 @@ priv fn response_error(res: http.ClientResponse) -> Option<Error> {
         }
         return .Some(Error.new(code, "HTTP status ${res.status}"))
     }
-    if is_media_type(content_type, CONTENT_TYPE_PROTO) { return .None }
-    // JSON means a Connect server that chose the wrong codec; anything else isn't a Connect server.
-    let code: Code = if is_media_type(content_type, CONTENT_TYPE_JSON) { .Internal } else { .Unknown }
+    if is_codec(content_type, codec) { return .None }
+    // Either codec's type means a Connect server that chose wrong; anything else isn't a Connect server.
+    let known = is_media_type(content_type, CONTENT_TYPE_PROTO) || is_media_type(content_type, CONTENT_TYPE_JSON)
+    let code: Code = if known { .Internal } else { .Unknown }
     .Some(Error.new(code, "unexpected response content type \"${content_type}\""))
 }
 

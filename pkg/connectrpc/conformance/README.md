@@ -1,6 +1,6 @@
 # connectrpc.conformance
 
-The client and server that [Connect's conformance suite](https://github.com/connectrpc/conformance) drives to check [`connectrpc`](../README.md). Both programs go through `bproto --connect`'s generated code, so the suite checks that too. `config.yaml` lists what `connectrpc` supports, so the suite runs only those cases: unary, binary Protobuf, HTTP/1.1, no compression.
+The client and server that [Connect's conformance suite](https://github.com/connectrpc/conformance) drives to check [`connectrpc`](../README.md). Both programs go through `bproto --connect`'s generated code, so the suite checks that too. `config.yaml` lists what `connectrpc` supports, so the suite runs only those cases: unary, binary Protobuf and JSON, HTTP/1.1, no compression.
 
 Install the suite, then run it from the repo root in both directions:
 

@@ -7,15 +7,20 @@ pub fn blood_connect_output_path(source_path: str) -> str {
     proto_output_path(source_path, ".connect.blood")
 }
 
-/// The names one method's code needs.
-priv struct ConnectMethod { name: str, procedure: str, input: str, output: str }
+/// The names one method's code needs. `messages` is what converts its messages to JSON.
+priv struct ConnectMethod { name: str, procedure: str, input: str, output: str, messages: str }
 
-priv fn connect_method(schema: Schema, index: GrpcIndex, svc: Service, m: Method) -> ConnectMethod {
+priv fn connect_method(schema: Schema, index: GrpcIndex, tables: JsonTables, svc: Service, m: Method) -> ConnectMethod {
+    let t: str = tables.prefix
+    let rows: str = "messages: ${t}_MESSAGES, fields: ${t}_FIELDS, enums: ${t}_ENUMS, values: ${t}_VALUES"
+    let input: u32 = tables.messages.lookup_str(m.input) ?? 0
+    let output: u32 = tables.messages.lookup_str(m.output) ?? 0
     ConnectMethod {
         name: to_snake_case(m.name),
         procedure: "${svc.full_name}/${m.name}",
         input: connect_type_ref(schema, index, m.input),
         output: connect_type_ref(schema, index, m.output),
+        messages: "connectrpc.Messages { schema: proto.json.Schema { ${rows} }, input: ${input}, output: ${output} }",
     }
 }
 
@@ -28,6 +33,11 @@ priv fn connect_type_ref(schema: Schema, index: GrpcIndex, proto_full: str) -> s
 }
 
 priv fn is_unary(m: Method) -> bool { !m.client_streaming && !m.server_streaming }
+
+priv fn has_unary(svc: Service) -> bool {
+    for m in svc.methods { if is_unary(m) { return true } }
+    false
+}
 
 /// Says which methods have no code, so that a missing one isn't a mystery.
 priv fn emit_connect_skipped(mut out: str, svc: Service) {
@@ -68,7 +78,8 @@ priv fn emit_connect_server(mut out: str, svc: Service, methods: [ConnectMethod]
     append_line(mut out, "    let .Some(route) = req.route_pattern() else { return .None }")
     for m in methods {
         append_line(mut out, "    if route.ends_with(\"/${m.procedure}\") {")
-        append_line(mut out, "        return .Some(connectrpc.serve_unary(req, options, { call, body => try answer_${snake}_${m.name}(mut call, body) }))")
+        append_line(mut out, "        let messages = ${m.messages}")
+        append_line(mut out, "        return .Some(connectrpc.serve_method(req, options, messages, { call, body => try answer_${snake}_${m.name}(mut call, body) }))")
         append_line(mut out, "    }")
     }
     append_line(mut out, "    .None")
@@ -94,7 +105,8 @@ priv fn emit_connect_client(mut out: str, svc: Service, methods: [ConnectMethod]
         append_line(mut out, "    request: ${m.input},")
         append_line(mut out, "    options: connectrpc.CallOptions = connectrpc.CallOptions {},")
         append_line(mut out, ") -> connectrpc.Reply<${m.output}> needs { http.Client } fails { connectrpc.CallFailure } {")
-        append_line(mut out, "    let reply = connectrpc.unary(client.base_url, \"${m.procedure}\", ${m.input}.encode(request), options)?")
+        append_line(mut out, "    let messages = ${m.messages}")
+        append_line(mut out, "    let reply = connectrpc.call_method(client.base_url, \"${m.procedure}\", messages, ${m.input}.encode(request), options)?")
         append_line(mut out, "    connectrpc.decode_reply(move reply, { bytes, limits => try ${m.output}.decode(bytes, limits) })?")
         append_line(mut out, "}")
     }
@@ -106,10 +118,15 @@ priv fn generate_connect_content(schema: Schema, index: GrpcIndex, file: FileMod
     append_line(mut out, "")
     let namespace_name: str = if file.package.is_empty() { "connect" } else { "${escape_namespace(file.package)}.connect" }
     append_line(mut out, "namespace ${namespace_name};")
+    let tables: Option<JsonTables> = .None
     for svc in file.services {
+        if tables is .None && has_unary(svc) {
+            tables = .Some(emit_json_tables(mut out, schema, file, svc))
+        }
         let methods: Vec<ConnectMethod> = []
         for m in svc.methods {
-            if is_unary(m) { methods.push(connect_method(schema, index, svc, m)) }
+            if !is_unary(m) { continue }
+            if tables is .Some(t) { methods.push(connect_method(schema, index, t, svc, m)) }
         }
         append_line(mut out, "")
         emit_connect_skipped(mut out, svc)

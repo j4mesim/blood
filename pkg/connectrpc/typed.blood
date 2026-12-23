@@ -1,5 +1,60 @@
-/// What `bproto --connect`'s generated clients and servers share: decoding within the size limits.
+/// What `bproto --connect`'s generated clients and servers share: decoding within the size limits, and
+/// JSON messages. Handlers and callers only see the typed message, whichever codec carried it.
 namespace connectrpc
+
+/// A method's request and response messages, as rows of the tables that convert them to JSON.
+pub struct Messages {
+    pub schema: proto.json.Schema,
+    pub input: u32,
+    pub output: u32,
+}
+
+/// [[serve_unary]] that also takes and answers JSON. `handler` always works with binary Protobuf.
+pub fn serve_method(
+    req: http.Request,
+    options: ServerOptions,
+    messages: Messages,
+    handler: |mut ServerCall, [u8]| -> Result<Vec<u8>, Error>,
+) -> http.Response needs { std.sys.Clock } {
+    if !is_media_type(req.header("content-type") ?? "", CONTENT_TYPE_JSON) {
+        return serve(req, options, .Proto, PROTO_AND_JSON, { mut call, body => handler(mut call, body) })
+    }
+    serve(req, options, .Json, PROTO_AND_JSON, { mut call, body =>
+        match (try proto.json.from_json(messages.schema, messages.input, body)) {
+            .Ok(request) => match handler(mut call, request) {
+                .Ok(answer) => match (try proto.json.to_json(messages.schema, messages.output, answer)) {
+                    .Ok(text) => .Ok(bytes_of(text)),
+                    .Err(e) => .Err(Error.new(.Internal, "can't write the response as JSON: ${e.message()}")),
+                },
+                .Err(e) => .Err(e),
+            },
+            .Err(e) => .Err(Error.new(.InvalidArgument, "malformed request message: ${e.message()}")),
+        }
+    })
+}
+
+/// [[unary]] for a message in binary Protobuf, sent as `options.codec` says. So is the reply's.
+pub fn call_method(
+    base_url: str,
+    procedure: str,
+    messages: Messages,
+    move message: Vec<u8>,
+    options: CallOptions,
+) -> Reply<Vec<u8>> needs { http.Client } fails { CallFailure } {
+    if options.codec == .Proto { return unary(base_url, procedure, move message, options)? }
+    let text = match (try proto.json.to_json(messages.schema, messages.input, message)) {
+        .Ok(text) => text,
+        .Err(e) => fail CallFailure { error: Error.new(.InvalidArgument, "can't write the request as JSON: ${e.message()}") },
+    }
+    let Reply { message: answer, headers, trailers } = unary(base_url, procedure, bytes_of(text), options)?
+    match (try proto.json.from_json(messages.schema, messages.output, answer)) {
+        .Ok(bytes) => Reply { message: bytes, headers, trailers },
+        .Err(e) => {
+            let error = Error.new(.Internal, "malformed response message: ${e.message()}")
+            fail CallFailure { error, headers, trailers }
+        },
+    }
+}
 
 /// Decodes a request message that [[serve_unary]] has already checked the size of. Malformed bytes
 /// fail `InvalidArgument`.
@@ -23,6 +78,11 @@ pub fn decode_reply<T>(
             fail CallFailure { error, headers, trailers }
         },
     }
+}
+
+priv fn bytes_of(text: str) -> Vec<u8> {
+    let bytes: [u8] = text
+    bytes.to_vec()
 }
 
 /// The transport has applied the caller's limit, so `proto`'s own 4 MiB default mustn't refuse more.
