@@ -7,6 +7,7 @@ on:
     paths:
       - "pkg/connect/**"
       - "pkg/http/**"
+      - "pkg/proto/**"
       - ".github/workflows/connect.yml"
   workflow_dispatch:
 
@@ -18,6 +19,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  WS: /tmp/connect-workspace
   BLOOD_URL: https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-x86_64.tar.gz
   BLOOD_SHA256: 1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8
   SUITE_URL: https://github.com/connectrpc/conformance/releases/download/v1.0.9/connectconformance-v1.0.9-Linux-x86_64.tar.gz
@@ -40,6 +42,16 @@ jobs:
           mkdir "$RUNNER_TEMP/blood"
           tar xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - &workspace
+        name: Load only the packages connect needs
+        # The whole repository takes more memory than this runner has.
+        run: |
+          mkdir -p "$WS/pkg"
+          cp -R std "$WS/std"
+          for package in connect http proto quic schedule tls verify; do cp -R "pkg/$package" "$WS/pkg/$package"; done
+          echo 'Workspace { members: ["std", "pkg/**"] }' > "$WS/workspace.blood"
+          cd "$WS"
+          blood load .
       - name: Install the conformance suite
         run: |
           curl -fsSL -o "$RUNNER_TEMP/suite.tar.gz" "$SUITE_URL"
@@ -48,18 +60,21 @@ jobs:
           tar xzf "$RUNNER_TEMP/suite.tar.gz" -C "$RUNNER_TEMP/suite"
           echo "$RUNNER_TEMP/suite" >> "$GITHUB_PATH"
       - name: Check and lint
+        working-directory: ${{ env.WS }}
         run: |
-          blood load .
           blood check pkg/connect/ pkg/connect/conformance/ pkg/connect/mutants/
           blood lint pkg/connect/
       - name: Test
+        working-directory: ${{ env.WS }}
         run: |
           blood test pkg/connect/
           blood test pkg/connect/ --asan
           blood test pkg/connect/ --ubsan
       - name: Fuzz
+        working-directory: ${{ env.WS }}
         run: blood test pkg/connect/ -k fuzz --release --seeds 0:2000
       - name: Conformance
+        working-directory: ${{ env.WS }}
         run: |
           blood build connect.conformance.main -o target/connect-conformance
           for mode in server client; do
@@ -67,8 +82,9 @@ jobs:
               --report-json "$RUNNER_TEMP/$mode.json" -- target/connect-conformance "$mode"
           done
       - name: Conformance with AddressSanitizer
+        working-directory: ${{ env.WS }}
         env:
-          LSAN_OPTIONS: suppressions=${{ github.workspace }}/pkg/connect/conformance/lsan.supp
+          LSAN_OPTIONS: suppressions=/tmp/connect-workspace/pkg/connect/conformance/lsan.supp
         run: |
           blood build --asan connect.conformance.main -o target/connect-conformance-asan
           for mode in server client; do
@@ -90,8 +106,9 @@ jobs:
         with:
           persist-credentials: false
       - *install
+      - *workspace
       - name: Run the tests once for each bug
+        working-directory: ${{ env.WS }}
         run: |
-          blood load .
           blood build connect.mutants.main -o target/connect-mutants
           target/connect-mutants
