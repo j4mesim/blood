@@ -1,0 +1,3 @@
+# Blood's thread pool keeps what it allocates when it first starts. Any program that forks one task
+# reports the same 24 allocations, however many tasks it runs, so they aren't connectrpc's.
+leak:std.rt.pool_
