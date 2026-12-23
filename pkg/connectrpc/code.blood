@@ -1,5 +1,5 @@
 /// The sixteen Connect error codes, their wire names and their mapping to and from HTTP statuses.
-namespace connect
+namespace connectrpc
 
 /// Why a call failed. Success has no code, unlike `grpc.Code`, so an [[Error]] can never say `Ok`.
 @derive(Copy, Eq, Ord, Hash, Show)

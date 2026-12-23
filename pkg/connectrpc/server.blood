@@ -1,5 +1,5 @@
 /// Serving unary calls from an ordinary `http.App`.
-namespace connect
+namespace connectrpc
 
 /// Limits for [[serve_unary]].
 @derive(Copy)

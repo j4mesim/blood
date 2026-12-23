@@ -1,5 +1,5 @@
 /// Making unary calls over any `http.Client`.
-namespace connect
+namespace connectrpc
 
 /// Per-call settings for [[unary]].
 pub struct CallOptions {
