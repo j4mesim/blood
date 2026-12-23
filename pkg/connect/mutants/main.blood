@@ -1,6 +1,7 @@
 /// Runs `blood test pkg/connect/` once for each bug in [[MUTANTS]].
 namespace connect.mutants
 
+@derive(Copy)
 priv enum Verdict {
     Caught,
     Missed,
