@@ -1,0 +1,85 @@
+/// The conformance service's unary methods, served by `connect.serve_unary`.
+namespace connect.conformance
+
+priv const UNARY: u32 = 0
+priv const IDEMPOTENT: u32 = 1
+priv const UNIMPLEMENTED: u32 = 2
+
+priv layer ConformanceApp(options: connect.ServerOptions): http.App needs { std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Post, "/connectrpc.conformance.v1.ConformanceService/Unary", UNARY)?
+        b.add(.Post, "/connectrpc.conformance.v1.ConformanceService/IdempotentUnary", IDEMPOTENT)?
+        b.add(.Post, "/connectrpc.conformance.v1.ConformanceService/Unimplemented", UNIMPLEMENTED)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) { return res }
+        let method = req.route_id()
+        connect.serve_unary(req, options, { call, body => try answer(method, mut call, body) })
+    }
+}
+
+/// Reads the suite's request, says which port was chosen, then serves until killed.
+priv fn run_server() needs { std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock } fails {
+    std.sys.IoError, proto.Error, http.RouteConflict,
+} {
+    let input = std.bytes.Bytes.new()
+    let .Some(message) = read_message(mut input)? else { return }
+    let request = connectrpc.conformance.v1.ServerCompatRequest.decode(message, proto.Options {})?
+    let limit = request.message_receive_limit.to_u64()
+    let options = if limit == 0 { connect.ServerOptions {} } else { connect.ServerOptions { max_request_bytes: limit } }
+    let listener = http.listen(0)?
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener)?
+    write_message(connectrpc.conformance.v1.ServerCompatResponse.encode(connectrpc.conformance.v1.ServerCompatResponse { host: "127.0.0.1", port: port.to_u32() }))?
+    provide { ConformanceApp(options) } {
+        let config = http.Config { max_body: 16_777_216 }
+        http.serve_on(listener, http.ServeOptions { config }, { _ => .Continue })?
+    }
+}
+
+/// Answers as the request's own `response_definition` asks, echoing what arrived.
+priv fn answer(method: u32, mut call: connect.ServerCall, body: [u8]) -> Vec<u8> needs { std.sys.Clock } fails { connect.Error } {
+    if method == UNIMPLEMENTED {
+        fail connect.Error.new(.Unimplemented, "Unimplemented is not implemented")
+    }
+    let (type_name, definition) = try {
+        if method == UNARY {
+            ("connectrpc.conformance.v1.UnaryRequest", connectrpc.conformance.v1.UnaryRequest.decode(body, proto.Options {})?.response_definition)
+        } else {
+            ("connectrpc.conformance.v1.IdempotentUnaryRequest", connectrpc.conformance.v1.IdempotentUnaryRequest.decode(body, proto.Options {})?.response_definition)
+        }
+    } catch { e => fail connect.Error.new(.InvalidArgument, std.text.show(e)) }
+    let info = connectrpc.conformance.v1.ConformancePayload_RequestInfo {
+        request_headers: from_headers(call.request_headers),
+        timeout_ms: match call.timeout_ms { .Some(ms) => .Some(ms.to_i64()), .None => .None },
+        requests: [to_any(type_name, body.to_vec())],
+    }
+    let data: Vec<u8> = []
+    if definition is .Some(d) {
+        add_headers(mut call.response_headers, d.response_headers)
+        add_headers(mut call.response_trailers, d.response_trailers)
+        wait(call, d.response_delay_ms.to_u64())
+        match d.response {
+            .Some(.Error(e)) => {
+                let details = to_details(e.details)
+                details.push(connect.ErrorDetail {
+                    type_name: "connectrpc.conformance.v1.ConformancePayload.RequestInfo",
+                    value: connectrpc.conformance.v1.ConformancePayload_RequestInfo.encode(info),
+                })
+                fail connect.Error { code: to_code(e.code), message: e.message ?? "", details }
+            },
+            .Some(.ResponseData(bytes)) => data = bytes.clone(),
+            .None => (),
+        }
+    }
+    let payload = connectrpc.conformance.v1.ConformancePayload { data, request_info: .Some(info) }
+    // Both response messages hold the payload in field 1.
+    connectrpc.conformance.v1.UnaryResponse.encode(connectrpc.conformance.v1.UnaryResponse { payload: .Some(payload) })
+}
+
+/// Sleeps for `ms`, or until the call's deadline when that comes first.
+priv fn wait(call: connect.ServerCall, ms: u64) needs { std.sys.Clock } {
+    let limit = call.timeout_ms ?? ms
+    std.sys.Clock.sleep(std.time.millis((if ms < limit { ms } else { limit }).to_i64()))
+}

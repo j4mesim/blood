@@ -1,0 +1,107 @@
+/// `connect.conformance server` and `connect.conformance client`, as `connectconformance` runs them.
+/// Both speak to it over standard input and output, in messages prefixed with a 32-bit length.
+namespace connect.conformance
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, http.DnsLookup, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let args = std.os.args_bytes()
+        let mode = if args.len() == 1 { std.text.from_utf8_lossy(args[0].view_of()) } else { "" }
+        try {
+            if mode == "server" {
+                run_server()?
+            } else if mode == "client" {
+                run_client()?
+            } else {
+                std.sys.Stdio.eprintln("usage: connect.conformance (server|client)")
+                return 2
+            }
+            0
+        } catch {
+            std.sys.IoError { .. } => stopped("an I/O error"),
+            proto.Error { .. } => stopped("a message that isn't valid Protobuf"),
+            conflict => stopped(std.text.show(conflict)),
+        }
+    }
+}
+
+priv fn stopped(cause: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("connect.conformance: stopped by ${cause}")
+    1
+}
+
+/// The next length-prefixed message, or `None` at the end of input.
+priv fn read_message(mut input: std.bytes.Bytes) -> Option<Vec<u8>> needs { std.sys.Stdio } fails { std.sys.IoError } {
+    while input.len() < 4 || input.len() < 4 + message_len(input.view_of()) {
+        if std.sys.Stdio.read_in(mut input)? == 0 { return .None }
+    }
+    let end = 4 + message_len(input.view_of())
+    let message = input.view_of()[4..end].to_vec()
+    let rest = std.bytes.Bytes.new()
+    rest.push_bytes(input.view_of()[end..input.len()])
+    input = move rest
+    .Some(message)
+}
+
+priv fn message_len(input: [u8]) -> u64 { std.bytes.load_u32_be(input, 0).to_u64() }
+
+priv fn write_message(message: [u8]) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be(message.len().to_u32())
+    out.push_bytes(message)
+    std.sys.Stdio.write_out(out.view_of())?
+}
+
+priv const TYPE_URL_PREFIX: str = "type.googleapis.com/"
+
+priv fn to_details(anys: [google.protobuf.Any]) -> Vec<connect.ErrorDetail> {
+    let out: Vec<connect.ErrorDetail> = []
+    for any in anys {
+        let name = std.text.strip_prefix(any.type_url, TYPE_URL_PREFIX) ?? any.type_url.clone()
+        out.push(connect.ErrorDetail { type_name: name, value: any.value.clone() })
+    }
+    out
+}
+
+priv fn to_any(type_name: str, move value: Vec<u8>) -> google.protobuf.Any {
+    google.protobuf.Any { type_url: "${TYPE_URL_PREFIX}${type_name}", value }
+}
+
+priv fn add_headers(mut out: http.ClientHeaders, headers: [connectrpc.conformance.v1.Header]) {
+    for h in headers {
+        for value in h.value { out.append(h.name, value) ?? () }
+    }
+}
+
+/// Groups `headers` by name, as the suite reports them.
+priv fn from_headers(headers: http.ClientHeaders) -> Vec<connectrpc.conformance.v1.Header> {
+    let out: Vec<connectrpc.conformance.v1.Header> = []
+    for h in headers.entries() {
+        let name = std.text.ascii_lower_str(h.name)
+        let seen = false
+        for prev in out { if prev.name == name { seen = true } }
+        if !seen {
+            let value = headers.get_all(name)
+            out.push(connectrpc.conformance.v1.Header { name, value })
+        }
+    }
+    out
+}
+
+/// Conformance numbers its codes as gRPC does, in the order `connect.Code` declares them from 1.
+priv const CODES: [connect.Code; 16] = [
+    .Canceled, .Unknown, .InvalidArgument, .DeadlineExceeded, .NotFound, .AlreadyExists,
+    .PermissionDenied, .ResourceExhausted, .FailedPrecondition, .Aborted, .OutOfRange,
+    .Unimplemented, .Internal, .Unavailable, .DataLoss, .Unauthenticated,
+]
+
+priv fn to_code(code: connectrpc.conformance.v1.Code) -> connect.Code {
+    let n = code.to_i32()
+    if n >= 1 && n <= 16 { CODES[(n - 1).to_u64()] } else { .Unknown }
+}
+
+priv fn from_code(code: connect.Code) -> connectrpc.conformance.v1.Code {
+    for i in 0..CODES.len {
+        if CODES[i] == code { return connectrpc.conformance.v1.Code.from_i32(i.to_i32() + 1) }
+    }
+    .UnknownError
+}

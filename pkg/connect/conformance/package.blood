@@ -1,0 +1,12 @@
+/// `connect.conformance`: the client and server that Connect's conformance suite drives to check
+/// `connect`. README.md says how to run it.
+Package {
+    name: "connect.conformance"
+    src: "."
+    entry: "connect.conformance.main"
+    deps: [
+        Dep { name: "connect", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "proto", caps: [] }
+    ]
+}
