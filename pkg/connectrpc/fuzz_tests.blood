@@ -1,6 +1,6 @@
 /// Property tests for everything that reads bytes from the other side. Each one states the rule a
 /// second time, more plainly than the code does, and compares. `blood test --seeds 0:500` goes deeper.
-namespace connect
+namespace connectrpc
 
 priv const TRIALS: u64 = 150
 

@@ -1,6 +1,0 @@
-/// `connect.mutants`: puts one bug at a time into `connect` and checks that its tests notice.
-Package {
-    name: "connect.mutants"
-    src: "."
-    entry: "connect.mutants.main"
-}

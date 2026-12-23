@@ -1,9 +1,9 @@
-# connect
+# connectrpc
 
 > [!WARNING]
 > **Early pre-alpha and unaudited. Do not use it in production.** APIs will change.
 
-`connect` makes and serves [Connect](https://connectrpc.com/docs/protocol) RPC calls over HTTP. The server side is a function you call from an ordinary `http.App`; the client side is a function over any `http.Client`. Both move message bytes, so your code encodes and decodes the messages, for example with `bproto`'s generated types.
+`connectrpc` makes and serves [Connect](https://connectrpc.com/docs/protocol) RPC calls over HTTP. The server side is a function you call from an ordinary `http.App`; the client side is a function over any `http.Client`. Both move message bytes, so your code encodes and decodes the messages, for example with `bproto`'s generated types.
 
 It covers unary calls with binary Protobuf. Streaming, JSON messages, compression, GET requests and generated clients aren't supported yet.
 
@@ -17,15 +17,15 @@ priv layer PetApp: http.App needs { std.sys.Clock } {
 
     fn handle(mut req: http.Request) -> http.Response {
         if http.unmatched_response(req) is .Some(res) { return res }
-        connect.serve_unary(req, connect.ServerOptions {}, { call, body => try get_pet(mut call, body) })
+        connectrpc.serve_unary(req, connectrpc.ServerOptions {}, { call, body => try get_pet(mut call, body) })
     }
 }
 
-priv fn get_pet(mut call: connect.ServerCall, body: [u8]) -> Vec<u8> fails { connect.Error } {
+priv fn get_pet(mut call: connectrpc.ServerCall, body: [u8]) -> Vec<u8> fails { connectrpc.Error } {
     let req = try { acme.v1.GetPetRequest.decode(body, proto.Options {})? } catch {
-        _ => fail connect.Error.new(.InvalidArgument, "malformed request"),
+        _ => fail connectrpc.Error.new(.InvalidArgument, "malformed request"),
     }
-    if req.id == 0 { fail connect.Error.new(.NotFound, "no such pet") }
+    if req.id == 0 { fail connectrpc.Error.new(.NotFound, "no such pet") }
     acme.v1.GetPetResponse.encode(acme.v1.GetPetResponse { name: "Rex" })
 }
 ```
@@ -37,12 +37,12 @@ priv fn get_pet(mut call: connect.ServerCall, body: [u8]) -> Vec<u8> fails { con
 ## Client
 
 ```blood
-let options = connect.CallOptions { timeout_ms: .Some(2_000) }
-let reply = connect.unary("https://api.example.com", "acme.v1.PetService/GetPet", move message, options)?
+let options = connectrpc.CallOptions { timeout_ms: .Some(2_000) }
+let reply = connectrpc.unary("https://api.example.com", "acme.v1.PetService/GetPet", move message, options)?
 let pet = acme.v1.GetPetResponse.decode(reply.message, proto.Options {})?
 ```
 
-A failed call raises `connect.CallFailure`: an `error` with a code, message and details, plus any response headers and trailers. When a proxy or another server answers instead, the code comes from the HTTP status.
+A failed call raises `connectrpc.CallFailure`: an `error` with a code, message and details, plus any response headers and trailers. When a proxy or another server answers instead, the code comes from the HTTP status.
 
 - **Cancelling.** Cancelling the enclosing task scope ends the call with `Canceled`.
 - **No timeout.** Without `timeout_ms`, `http.ClientTimeout`'s defaults still end a stalled call.

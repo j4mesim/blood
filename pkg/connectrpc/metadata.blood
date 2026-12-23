@@ -1,5 +1,5 @@
 /// What both sides share: header names, content types, timeouts and trailers.
-namespace connect
+namespace connectrpc
 
 /// The content type of a unary call that carries binary Protobuf.
 pub const CONTENT_TYPE_PROTO: str = "application/proto"

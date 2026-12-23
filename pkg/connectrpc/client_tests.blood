@@ -1,5 +1,5 @@
 /// Tests for `unary` over a stub `http.Client`.
-namespace connect
+namespace connectrpc
 
 priv fn reply_with(status: u16, headers: [(str, str)], body: str) -> http.ClientStubConfig fails { http.InvalidHeader } {
     let h = http.ClientHeaders.new()

@@ -1,5 +1,5 @@
 /// The bugs: in `file`, the one place that reads `from` becomes `to`.
-namespace connect.mutants
+namespace connectrpc.mutants
 
 priv struct Mutant { bug: str, file: str, from: str, to: str }
 

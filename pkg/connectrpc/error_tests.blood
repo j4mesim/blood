@@ -1,5 +1,5 @@
 /// Tests for error codes and JSON errors.
-namespace connect
+namespace connectrpc
 
 test "codes map to the wire names and HTTP statuses in the Connect spec" {
     let statuses: [u16; 16] = [499, 500, 400, 504, 404, 409, 403, 429, 400, 409, 400, 501, 500, 503, 500, 401]

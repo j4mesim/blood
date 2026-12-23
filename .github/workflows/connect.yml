@@ -1,11 +1,11 @@
 name: Connect
 
-# Checks pkg/connect: its tests, longer fuzzing, Connect's own conformance suite, and that the
+# Checks pkg/connectrpc: its tests, longer fuzzing, Connect's own conformance suite, and that the
 # tests notice deliberate bugs. The compiler and the suite are pinned releases.
 on:
   pull_request:
     paths:
-      - "pkg/connect/**"
+      - "pkg/connectrpc/**"
       - "pkg/http/**"
       - "pkg/proto/**"
       - ".github/workflows/connect.yml"
@@ -43,12 +43,12 @@ jobs:
           tar xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - &workspace
-        name: Load only the packages connect needs
+        name: Load only the packages connectrpc needs
         # The whole repository takes more memory than this runner has.
         run: |
           mkdir -p "$WS/pkg"
           cp -R std "$WS/std"
-          for package in connect http proto quic schedule tls verify; do cp -R "pkg/$package" "$WS/pkg/$package"; done
+          for package in connectrpc http proto quic schedule tls verify; do cp -R "pkg/$package" "$WS/pkg/$package"; done
           echo 'Workspace { members: ["std", "pkg/**"] }' > "$WS/workspace.blood"
           cd "$WS"
           blood load .
@@ -62,33 +62,33 @@ jobs:
       - name: Check and lint
         working-directory: ${{ env.WS }}
         run: |
-          blood check pkg/connect/ pkg/connect/conformance/ pkg/connect/mutants/
-          blood lint pkg/connect/
+          blood check pkg/connectrpc/ pkg/connectrpc/conformance/ pkg/connectrpc/mutants/
+          blood lint pkg/connectrpc/
       - name: Test
         working-directory: ${{ env.WS }}
         run: |
-          blood test pkg/connect/
-          blood test pkg/connect/ --asan
-          blood test pkg/connect/ --ubsan
+          blood test pkg/connectrpc/
+          blood test pkg/connectrpc/ --asan
+          blood test pkg/connectrpc/ --ubsan
       - name: Fuzz
         working-directory: ${{ env.WS }}
-        run: blood test pkg/connect/ -k fuzz --release --seeds 0:2000
+        run: blood test pkg/connectrpc/ -k fuzz --release --seeds 0:2000
       - name: Conformance
         working-directory: ${{ env.WS }}
         run: |
-          blood build connect.conformance.main -o target/connect-conformance
+          blood build connectrpc.conformance.main -o target/connect-conformance
           for mode in server client; do
-            connectconformance --conf pkg/connect/conformance/config.yaml --mode "$mode" \
+            connectconformance --conf pkg/connectrpc/conformance/config.yaml --mode "$mode" \
               --report-json "$RUNNER_TEMP/$mode.json" -- target/connect-conformance "$mode"
           done
       - name: Conformance with AddressSanitizer
         working-directory: ${{ env.WS }}
         env:
-          LSAN_OPTIONS: suppressions=/tmp/connect-workspace/pkg/connect/conformance/lsan.supp
+          LSAN_OPTIONS: suppressions=/tmp/connect-workspace/pkg/connectrpc/conformance/lsan.supp
         run: |
-          blood build --asan connect.conformance.main -o target/connect-conformance-asan
+          blood build --asan connectrpc.conformance.main -o target/connect-conformance-asan
           for mode in server client; do
-            connectconformance --conf pkg/connect/conformance/config.yaml --mode "$mode" -- target/connect-conformance-asan "$mode"
+            connectconformance --conf pkg/connectrpc/conformance/config.yaml --mode "$mode" -- target/connect-conformance-asan "$mode"
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -110,5 +110,5 @@ jobs:
       - name: Run the tests once for each bug
         working-directory: ${{ env.WS }}
         run: |
-          blood build connect.mutants.main -o target/connect-mutants
+          blood build connectrpc.mutants.main -o target/connect-mutants
           target/connect-mutants

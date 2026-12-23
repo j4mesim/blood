@@ -1,6 +1,6 @@
-/// `connect.conformance server` and `connect.conformance client`, as `connectconformance` runs them.
+/// `connectrpc.conformance server` and `connectrpc.conformance client`, as `connectconformance` runs them.
 /// Both speak to it over standard input and output, in messages prefixed with a 32-bit length.
-namespace connect.conformance
+namespace connectrpc.conformance
 
 pub fn main() -> u8 {
     provide { std.sys.Host, http.DnsLookup, std.tasks.Tasks = std.tasks.PoolTasks } {
@@ -12,7 +12,7 @@ pub fn main() -> u8 {
             } else if mode == "client" {
                 run_client()?
             } else {
-                std.sys.Stdio.eprintln("usage: connect.conformance (server|client)")
+                std.sys.Stdio.eprintln("usage: connectrpc.conformance (server|client)")
                 return 2
             }
             0
@@ -25,7 +25,7 @@ pub fn main() -> u8 {
 }
 
 priv fn stopped(cause: str) -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("connect.conformance: stopped by ${cause}")
+    std.sys.Stdio.eprintln("connectrpc.conformance: stopped by ${cause}")
     1
 }
 
@@ -53,11 +53,11 @@ priv fn write_message(message: [u8]) needs { std.sys.Stdio } fails { std.sys.IoE
 
 priv const TYPE_URL_PREFIX: str = "type.googleapis.com/"
 
-priv fn to_details(anys: [google.protobuf.Any]) -> Vec<connect.ErrorDetail> {
-    let out: Vec<connect.ErrorDetail> = []
+priv fn to_details(anys: [google.protobuf.Any]) -> Vec<connectrpc.ErrorDetail> {
+    let out: Vec<connectrpc.ErrorDetail> = []
     for any in anys {
         let name = std.text.strip_prefix(any.type_url, TYPE_URL_PREFIX) ?? any.type_url.clone()
-        out.push(connect.ErrorDetail { type_name: name, value: any.value.clone() })
+        out.push(connectrpc.ErrorDetail { type_name: name, value: any.value.clone() })
     }
     out
 }
@@ -87,19 +87,19 @@ priv fn from_headers(headers: http.ClientHeaders) -> Vec<connectrpc.conformance.
     out
 }
 
-/// Conformance numbers its codes as gRPC does, in the order `connect.Code` declares them from 1.
-priv const CODES: [connect.Code; 16] = [
+/// Conformance numbers its codes as gRPC does, in the order `connectrpc.Code` declares them from 1.
+priv const CODES: [connectrpc.Code; 16] = [
     .Canceled, .Unknown, .InvalidArgument, .DeadlineExceeded, .NotFound, .AlreadyExists,
     .PermissionDenied, .ResourceExhausted, .FailedPrecondition, .Aborted, .OutOfRange,
     .Unimplemented, .Internal, .Unavailable, .DataLoss, .Unauthenticated,
 ]
 
-priv fn to_code(code: connectrpc.conformance.v1.Code) -> connect.Code {
+priv fn to_code(code: connectrpc.conformance.v1.Code) -> connectrpc.Code {
     let n = code.to_i32()
     if n >= 1 && n <= 16 { CODES[(n - 1).to_u64()] } else { .Unknown }
 }
 
-priv fn from_code(code: connect.Code) -> connectrpc.conformance.v1.Code {
+priv fn from_code(code: connectrpc.Code) -> connectrpc.conformance.v1.Code {
     for i in 0..CODES.len {
         if CODES[i] == code { return connectrpc.conformance.v1.Code.from_i32(i.to_i32() + 1) }
     }

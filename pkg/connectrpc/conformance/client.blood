@@ -1,5 +1,5 @@
-/// The conformance client: one `connect.unary` call for each request the suite sends.
-namespace connect.conformance
+/// The conformance client: one `connectrpc.unary` call for each request the suite sends.
+namespace connectrpc.conformance
 
 priv fn run_client() needs {
     std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
@@ -26,7 +26,7 @@ priv fn call(request: connectrpc.conformance.v1.ClientCompatRequest) -> connectr
     if request.stream_type != .Unary { return unsupported("streaming") }
     if request.raw_request is .Some(_) { return unsupported("raw requests") }
     if request.request_messages.len() != 1 { return unsupported("a unary call without exactly one message") }
-    let options = connect.CallOptions {}
+    let options = connectrpc.CallOptions {}
     add_headers(mut options.headers, request.request_headers)
     if request.timeout_ms is .Some(ms) { options.timeout_ms = .Some(ms.to_u64()) }
     if request.message_receive_limit > 0 { options.max_response_bytes = request.message_receive_limit.to_u64() }
@@ -58,8 +58,8 @@ priv fn call(request: connectrpc.conformance.v1.ClientCompatRequest) -> connectr
 /// Makes the call, cancelling it part-way when the suite asks for that.
 priv fn send(
     request: connectrpc.conformance.v1.ClientCompatRequest,
-    options: connect.CallOptions,
-) -> Result<connect.Reply, connect.CallFailure> needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
+    options: connectrpc.CallOptions,
+) -> Result<connectrpc.Reply, connectrpc.CallFailure> needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
     let procedure = "${request.r#service ?? ""}/${request.method ?? ""}"
     let base = "http://${request.host}:${request.port}"
     let message = request.request_messages[0].value.clone()
@@ -71,14 +71,14 @@ priv fn send(
         },
         .None => .None,
     }
-    let .Some(ms) = cancel_ms else { return try connect.unary(base, procedure, move message, options) }
+    let .Some(ms) = cancel_ms else { return try connectrpc.unary(base, procedure, move message, options) }
     scope {
         let token = std.tasks.scope_token()
         let canceler = fork {
             std.sys.Clock.sleep(std.time.millis(ms.to_i64()))
             token.cancel()
         }
-        let result: Result<connect.Reply, connect.CallFailure> = try connect.unary(base, procedure, move message, options)
+        let result: Result<connectrpc.Reply, connectrpc.CallFailure> = try connectrpc.unary(base, procedure, move message, options)
         let _ = std.tasks.Task.join_ok<()>(move canceler)
         result
     }

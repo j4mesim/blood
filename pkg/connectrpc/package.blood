@@ -1,13 +1,13 @@
-/// `connect`: the Connect RPC protocol over HTTP: unary clients and servers, error codes, JSON
+/// `connectrpc`: the Connect RPC protocol over HTTP: unary clients and servers, error codes, JSON
 /// errors, metadata and timeouts. It moves message bytes; the caller encodes and decodes them.
 Package {
-    name: "connect"
+    name: "connectrpc"
     caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     test_caps: [.Clock]
     deps: [Dep { name: "http", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
     test_deps: [Dep { name: "verify" }]
     batches: [
-        Batch { name: "connect", include: ["pkg/connect/*.blood"], exclude: ["pkg/connect/*_tests.blood"] }
-        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/connect/*_tests.blood"] }
+        Batch { name: "connectrpc", include: ["pkg/connectrpc/*.blood"], exclude: ["pkg/connectrpc/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/connectrpc/*_tests.blood"] }
     ]
 }
