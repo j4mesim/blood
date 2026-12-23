@@ -1,0 +1,92 @@
+/// Tests for `serve_unary` through an in-memory `http.App`.
+namespace connectrpc
+
+priv layer EchoApp(limit: u64): http.App needs { std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Post, "/test.v1.Echo/Echo", 0)?
+        b.add(.Post, "/test.v1.Echo/Fail", 1)?
+        b.add(.Post, "/test.v1.Echo/Slow", 2)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) { return res }
+        let route = req.route_id()
+        serve_unary(req, ServerOptions { max_request_bytes: limit }, { call, body => try echo(route, mut call, body) })
+    }
+}
+
+priv fn echo(route: u32, mut call: ServerCall, body: [u8]) -> Vec<u8> needs { std.sys.Clock } fails { Error } {
+    for tag in call.request_headers.get_all("x-tag") { call.response_headers.append("x-seen", tag) ?? () }
+    call.response_headers.append("content-type", "text/html") ?? ()
+    call.response_trailers.append("x-cost", "1") ?? ()
+    call.response_trailers.append("x-cost", "2") ?? ()
+    if route == 1 { fail Error.new(.NotFound, "no pet") }
+    if route == 2 { std.sys.Clock.sleep(std.time.millis(50)) }
+    body.to_vec()
+}
+
+priv fn post(method: str, headers: str, body: str) -> http.Response needs { http.App } {
+    http.call(.Post, "/test.v1.Echo/${method}", headers, body)
+}
+
+priv const PROTO: str = "Content-Type: application/proto\r\n"
+
+priv fn json_code(res: http.Response) -> Option<Code> {
+    match Error.from_json(res.body.as_bytes(), .Unknown) {
+        .Some(e) => .Some(e.code),
+        .None => .None,
+    }
+}
+
+test "a call returns the message, headers and prefixed trailers" {
+    provide { std.sys.Clock.Test, EchoApp(16) } {
+        let res = post("Echo", "content-type: Application/Proto; charset=utf-8\r\nX-Tag: a\r\nx-tag:  b \r\n", "hi")
+        assert res.status == 200
+        assert res.content_type == "application/proto"
+        assert res.body.as_bytes() == b"hi"
+        assert res.headers.contains("x-seen: a\r\nx-seen: b\r\n")
+        assert res.headers.contains("trailer-x-cost: 1\r\ntrailer-x-cost: 2\r\n")
+        assert post("Echo", PROTO, "").status == 200
+    }
+}
+
+test "a failed handler answers JSON and keeps its metadata" {
+    provide { std.sys.Clock.Test, EchoApp(16) } {
+        let res = post("Fail", PROTO, "hi")
+        assert res.status == 404
+        assert res.content_type == "application/json"
+        assert res.body.as_bytes() == b"{\"code\":\"not_found\",\"message\":\"no pet\"}"
+        assert res.header("trailer-x-cost") == .Some("1")
+    }
+}
+
+test "requests that break the protocol never reach the handler" {
+    provide { std.sys.Clock.Test, EchoApp(4) } {
+        let wrong_type = post("Echo", "Content-Type: application/grpc\r\n", "hi")
+        assert wrong_type.status == 415
+        assert wrong_type.header("accept-post") == .Some("application/proto")
+        let cases: [(str, str, Code); 7] = [
+            ("Connect-Protocol-Version: 2\r\n", "hi", .InvalidArgument),
+            ("Content-Encoding: gzip\r\n", "hi", .Unimplemented),
+            ("Connect-Timeout-Ms: -1\r\n", "hi", .InvalidArgument),
+            ("Connect-Timeout-Ms: 12345678901\r\n", "hi", .InvalidArgument),
+            ("Connect-Timeout-Ms: 1s\r\n", "hi", .InvalidArgument),
+            ("Connect-Timeout-Ms: 0\r\n", "hi", .DeadlineExceeded),
+            ("", "hello", .ResourceExhausted),
+        ]
+        for (headers, body, code) in cases {
+            let res = post("Echo", "${PROTO}${headers}", body)
+            assert json_code(res) == .Some(code)
+            assert res.header("trailer-x-cost") == .None
+        }
+        assert http.call(.Get, "/test.v1.Echo/Echo").status == 405
+        assert post("Missing", PROTO, "").status == 404
+    }
+}
+
+test "a handler that outlives the timeout fails deadline_exceeded" {
+    provide { std.sys.Clock.Test, EchoApp(16) } {
+        assert post("Slow", "${PROTO}Connect-Timeout-Ms: 51\r\n", "hi").status == 200
+        assert json_code(post("Slow", "${PROTO}Connect-Timeout-Ms: 50\r\n", "hi")) == .Some(.DeadlineExceeded)
+    }
+}

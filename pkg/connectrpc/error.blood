@@ -1,0 +1,81 @@
+/// Connect errors and their JSON form.
+namespace connectrpc
+
+/// A Protobuf message attached to an [[Error]]: its full name (`acme.v1.RetryInfo`) and its bytes.
+@derive(Eq, Show)
+pub struct ErrorDetail {
+    pub type_name: str,
+    pub value: Vec<u8> = [],
+}
+
+/// A failed call: a code, a message for people, and optional typed details.
+@derive(Eq, Show)
+pub struct Error {
+    pub code: Code,
+    pub message: str = "",
+    pub details: Vec<ErrorDetail> = [],
+}
+
+pub fn Error.new(code: Code, message: str) -> Error {
+    Error { code, message: message.clone() }
+}
+
+/// `e` with one more detail.
+pub fn Error.with_detail(move e: Error, move detail: ErrorDetail) -> Error {
+    e.details.push(move detail)
+    e
+}
+
+/// `e` as the JSON object Connect puts in an error response. It leaves out an empty message and
+/// empty details.
+pub fn Error.to_json(e: Error) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"code\":\"")
+    out.push_str(e.code.wire_name())
+    out.push_str("\"")
+    if !e.message.is_empty() {
+        out.push_str(",\"message\":")
+        out.push_str(std.json.encode(e.message))
+    }
+    if !e.details.is_empty() {
+        out.push_str(",\"details\":[")
+        for i in 0..e.details.len() {
+            if i > 0 { out.push_str(",") }
+            out.push_str("{\"type\":")
+            out.push_str(std.json.encode(e.details[i].type_name))
+            out.push_str(",\"value\":\"")
+            out.push_str(std.enc.base64_str(e.details[i].value, .StandardNoPad))
+            out.push_str("\"}")
+        }
+        out.push_str("]")
+    }
+    out.push_str("}")
+    std.text.from_utf8_lossy(out)
+}
+
+/// Reads a JSON error body. A missing or unknown `code` becomes `fallback`. `None` means `json` isn't
+/// a Connect error: not an object, a field of the wrong type, or a detail that isn't base64.
+pub fn Error.from_json(json: [u8], fallback: Code) -> Option<Error> {
+    try { .Some(parse_error(json, fallback)?) } catch {
+        std.json.Bad { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+}
+
+priv fn parse_error(json: [u8], fallback: Code) -> Error fails { std.json.Bad, std.Malformed } {
+    let doc = std.json.Cursor.new(json)
+    if doc.kind()? != .Object { fail std.Malformed { at: 0 } }
+    let code = match doc.opt_str("code")? {
+        .Some(name) => Code.from_wire(name) ?? fallback,
+        .None => fallback,
+    }
+    let e = Error { code, message: doc.str_or("message", "")? }
+    if doc.opt_field("details")? is .Some(details) {
+        while details.next_elem()? is .Some(item) {
+            let encoded = item.field("value")?.as_str()?
+            let value = std.enc.base64_decode_vec_with(encoded, .Standard, .Lenient)?
+            e.details.push(ErrorDetail { type_name: item.field("type")?.as_str()?, value: move value })
+        }
+    }
+    e
+}

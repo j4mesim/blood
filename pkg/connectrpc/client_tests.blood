@@ -1,0 +1,80 @@
+/// Tests for `unary` over a stub `http.Client`.
+namespace connectrpc
+
+priv fn reply_with(status: u16, headers: [(str, str)], body: str) -> http.ClientStubConfig fails { http.InvalidHeader } {
+    let h = http.ClientHeaders.new()
+    for (name, value) in headers { h.append(name, value)? }
+    let bytes: [u8] = body
+    http.ClientStubConfig.empty().with_route(
+        http.StubRoute.ok(.Post, .Exact { path: "/test.v1.Echo/Echo" }, status, move h, bytes.to_vec()),
+    )
+}
+
+priv fn call_echo(options: CallOptions = CallOptions {}) -> Reply needs { http.Client } fails { CallFailure } {
+    unary("https://api.example.test/", "test.v1.Echo/Echo", [1, 2], options)?
+}
+
+priv fn echo_failure() -> CallFailure needs { http.Client } {
+    match (try call_echo()) {
+        .Ok(_) => CallFailure { error: Error.new(.Unknown, "the call succeeded") },
+        .Err(e) => e,
+    }
+}
+
+priv fn failure_of(status: u16, headers: [(str, str)], body: str) -> CallFailure fails { http.InvalidHeader } {
+    provide { http.Client.Stub(reply_with(status, headers, body)?) } { echo_failure() }
+}
+
+test "a call sends the protocol headers and splits the trailers" {
+    let headers = [("content-type", "application/proto"), ("x-a", "1"), ("Trailer-X-Cost", "7"), ("trailer-x-cost", "8")]
+    provide { http.Client.Stub(reply_with(200, headers, "ok")?) } {
+        let options = CallOptions { timeout_ms: .Some(250) }
+        options.headers.append("x-tag", "a")?
+        options.headers.append("content-type", "text/plain")?
+        let reply = call_echo(options)?
+        assert reply.message == b"ok"
+        assert reply.headers.get("x-a") == .Some("1")
+        assert !reply.headers.contains("trailer-x-cost")
+        assert reply.trailers.get_all("x-cost") == ["7", "8"]
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1
+        assert sent[0].url == "https://api.example.test/test.v1.Echo/Echo"
+        assert sent[0].headers.get_all("content-type") == ["application/proto"]
+        assert sent[0].headers.get("connect-protocol-version") == .Some("1")
+        assert sent[0].headers.get("connect-timeout-ms") == .Some("250")
+        assert sent[0].headers.get("x-tag") == .Some("a")
+        assert sent[0].timeout.total_ms == 250
+    }
+}
+
+test "a Connect error keeps its code, message and trailers" {
+    let e = failure_of(404, [("content-type", "application/json"), ("trailer-x", "1")], "{\"code\":\"not_found\",\"message\":\"no pet\"}")?
+    assert e.error == Error.new(.NotFound, "no pet")
+    assert e.trailers.get("x") == .Some("1")
+}
+
+test "answers from something other than a Connect server get a code" {
+    let json = [("content-type", "application/json")]
+    let html = [("content-type", "text/html")]
+    assert failure_of(503, html, "<h1>")?.error.code == .Unavailable
+    assert failure_of(404, html, "{\"code\":\"not_found\"}")?.error.code == .Unimplemented
+    assert failure_of(502, json, "oops")?.error.code == .Unavailable
+    assert failure_of(200, json, "{}")?.error.code == .Internal
+    assert failure_of(200, html, "<h1>")?.error.code == .Unknown
+    assert failure_of(200, [("content-type", "application/proto"), ("content-encoding", "gzip")], "x")?.error.code == .Internal
+}
+
+test "transport failures get a code" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        match (try call_echo()) {
+            .Ok(_) => assert false,
+            .Err(e) => assert e.error.code == .Unavailable,
+        }
+    }
+    provide { http.Client.Stub(reply_with(200, [("content-type", "application/proto")], "12345")?) } {
+        match (try call_echo(CallOptions { max_response_bytes: 4 })) {
+            .Ok(_) => assert false,
+            .Err(e) => assert e.error.code == .ResourceExhausted,
+        }
+    }
+}

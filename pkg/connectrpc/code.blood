@@ -1,0 +1,90 @@
+/// The sixteen Connect error codes, their wire names and their mapping to and from HTTP statuses.
+namespace connectrpc
+
+/// Why a call failed. Success has no code, unlike `grpc.Code`, so an [[Error]] can never say `Ok`.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum Code {
+    Canceled,
+    Unknown,
+    InvalidArgument,
+    DeadlineExceeded,
+    NotFound,
+    AlreadyExists,
+    PermissionDenied,
+    ResourceExhausted,
+    FailedPrecondition,
+    Aborted,
+    OutOfRange,
+    Unimplemented,
+    Internal,
+    Unavailable,
+    DataLoss,
+    Unauthenticated,
+}
+
+priv const CODES: [Code; 16] = [
+    .Canceled, .Unknown, .InvalidArgument, .DeadlineExceeded, .NotFound, .AlreadyExists,
+    .PermissionDenied, .ResourceExhausted, .FailedPrecondition, .Aborted, .OutOfRange,
+    .Unimplemented, .Internal, .Unavailable, .DataLoss, .Unauthenticated,
+]
+
+/// The name `code` has in a JSON error, such as `not_found`.
+pub fn Code.wire_name(code: Code) -> str {
+    match code {
+        .Canceled => "canceled",
+        .Unknown => "unknown",
+        .InvalidArgument => "invalid_argument",
+        .DeadlineExceeded => "deadline_exceeded",
+        .NotFound => "not_found",
+        .AlreadyExists => "already_exists",
+        .PermissionDenied => "permission_denied",
+        .ResourceExhausted => "resource_exhausted",
+        .FailedPrecondition => "failed_precondition",
+        .Aborted => "aborted",
+        .OutOfRange => "out_of_range",
+        .Unimplemented => "unimplemented",
+        .Internal => "internal",
+        .Unavailable => "unavailable",
+        .DataLoss => "data_loss",
+        .Unauthenticated => "unauthenticated",
+    }
+}
+
+/// The code named `name`, or `None` for anything else: names are exact and case-sensitive.
+pub fn Code.from_wire(name: str) -> Option<Code> {
+    for code in CODES {
+        if code.wire_name() == name { return .Some(code) }
+    }
+    .None
+}
+
+/// The HTTP status a unary error with `code` is answered with.
+pub fn Code.http_status(code: Code) -> u16 {
+    match code {
+        .Canceled => 499,
+        .InvalidArgument | .FailedPrecondition | .OutOfRange => 400,
+        .Unauthenticated => 401,
+        .PermissionDenied => 403,
+        .NotFound => 404,
+        .AlreadyExists | .Aborted => 409,
+        .ResourceExhausted => 429,
+        .Unimplemented => 501,
+        .Unavailable => 503,
+        .DeadlineExceeded => 504,
+        .Unknown | .Internal | .DataLoss => 500,
+    }
+}
+
+/// The code a client infers from `status` when the body holds no valid Connect error, usually
+/// because a proxy or another server answered. This isn't the inverse of [[Code.http_status]]: a
+/// bare 404 means the procedure doesn't exist (`Unimplemented`), not that a resource is missing.
+pub fn Code.from_http_status(status: u16) -> Code {
+    match status {
+        400 => .Internal,
+        401 => .Unauthenticated,
+        403 => .PermissionDenied,
+        404 => .Unimplemented,
+        429 | 502 | 503 | 504 => .Unavailable,
+        _ => .Unknown,
+    }
+}

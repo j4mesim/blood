@@ -1,0 +1,115 @@
+/// Making unary calls over any `http.Client`.
+namespace connectrpc
+
+/// Per-call settings for [[unary]].
+pub struct CallOptions {
+    /// Request metadata. The protocol's own headers replace any set here.
+    pub headers: http.ClientHeaders = http.ClientHeaders.new(),
+    /// How long the whole call may take. The server is told, and the client stops waiting then.
+    /// With `None`, `http.ClientTimeout`'s defaults still end a stalled call.
+    pub timeout_ms: Option<u64> = .None,
+    /// The largest response message, in bytes. Past it a call fails `ResourceExhausted`.
+    pub max_response_bytes: u64 = 4_194_304,
+}
+
+/// A successful call: the message bytes and the response's metadata.
+pub struct Reply {
+    pub message: Vec<u8>,
+    pub headers: http.ClientHeaders,
+    pub trailers: http.ClientHeaders,
+}
+
+/// A failed call. The metadata is empty when no response arrived.
+@derive(Eq)
+pub struct CallFailure {
+    pub error: Error,
+    pub headers: http.ClientHeaders = http.ClientHeaders.new(),
+    pub trailers: http.ClientHeaders = http.ClientHeaders.new(),
+}
+
+/// Calls `procedure` (`acme.v1.PetService/GetPet`) at `base_url` with an encoded message.
+/// Every failure carries a Connect code, whether the server sent it, a proxy answered instead, or
+/// the network failed. Cancelling the enclosing task scope ends the call with `Canceled`.
+pub fn unary(
+    base_url: str,
+    procedure: str,
+    move message: Vec<u8>,
+    options: CallOptions = CallOptions {},
+) -> Reply needs { http.Client } fails { CallFailure } {
+    let req = try { request(base_url, procedure, move message, options)? } catch {
+        e => fail CallFailure { error: Error.new(.InvalidArgument, std.text.show(e)) },
+    }
+    let res = try { http.Client.execute(req)? } catch {
+        e => fail CallFailure { error: transport_error(e) },
+    }
+    let (headers, trailers) = try { split_trailers(res.headers)? } catch {
+        e => fail CallFailure { error: Error.new(.Internal, std.text.show(e)) },
+    }
+    match response_error(res) {
+        .Some(error) => fail CallFailure { error, headers, trailers },
+        .None => {
+            let http.ClientResponse { body, .. } = move res
+            Reply { message: body, headers, trailers }
+        },
+    }
+}
+
+priv fn request(
+    base_url: str,
+    procedure: str,
+    move message: Vec<u8>,
+    options: CallOptions,
+) -> http.ClientRequest fails { http.InvalidHeader } {
+    let base = if base_url.ends_with("/") { base_url[0..base_url.len() - 1] } else { base_url }
+    let req = http.ClientRequest.post("${base}/${procedure}")
+        .with_bytes_body(move message)
+        .with_max_response_bytes(options.max_response_bytes)
+    req.headers = options.headers.clone()
+    req.headers.set("content-type", CONTENT_TYPE_PROTO)?
+    req.headers.set("accept-encoding", "identity")?
+    req.headers.set(HEADER_VERSION, PROTOCOL_VERSION)?
+    if options.timeout_ms is .Some(ms) {
+        req.headers.set(HEADER_TIMEOUT, "${if ms > MAX_TIMEOUT_MS { MAX_TIMEOUT_MS } else { ms }}")?
+        // Zero means "no limit" to the HTTP client, and "already expired" to Connect.
+        let limit = if ms == 0 { 1 } else { ms }
+        req.timeout = http.ClientTimeout { connect_ms: limit, headers_ms: limit, total_ms: limit, idle_ms: limit }
+    }
+    req
+}
+
+/// The error in `res`, or `None` when it holds a message.
+priv fn response_error(res: http.ClientResponse) -> Option<Error> {
+    let content_type = res.header("content-type") ?? ""
+    let encoding = res.header("content-encoding") ?? "identity"
+    if !encoding.eq_ignore_ascii_case("identity") {
+        return .Some(Error.new(.Internal, "response uses unrequested compression ${encoding}"))
+    }
+    if res.status != 200 {
+        let code = Code.from_http_status(res.status)
+        if is_media_type(content_type, CONTENT_TYPE_JSON) {
+            if Error.from_json(res.body, code) is .Some(e) { return .Some(move e) }
+        }
+        return .Some(Error.new(code, "HTTP status ${res.status}"))
+    }
+    if is_media_type(content_type, CONTENT_TYPE_PROTO) { return .None }
+    // JSON means a Connect server that chose the wrong codec; anything else isn't a Connect server.
+    let code: Code = if is_media_type(content_type, CONTENT_TYPE_JSON) { .Internal } else { .Unknown }
+    .Some(Error.new(code, "unexpected response content type \"${content_type}\""))
+}
+
+priv fn transport_error(e: http.ClientError) -> Error {
+    let code: Code = match e {
+        .Request { kind, .. } => match kind {
+            .Timeout { .. } => .DeadlineExceeded,
+            .Cancelled => .Canceled,
+            .InvalidUrl { .. } | .InvalidHeader { .. } | .Insecure => .InvalidArgument,
+            _ => .Unavailable,
+        },
+        .Response { kind, .. } => match kind {
+            .BodyTooLarge { .. } => .ResourceExhausted,
+            // Something answered, but not in HTTP a client can read.
+            _ => .Unknown,
+        },
+    }
+    Error.new(code, std.text.show(e))
+}

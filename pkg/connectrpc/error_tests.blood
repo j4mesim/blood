@@ -1,0 +1,44 @@
+/// Tests for error codes and JSON errors.
+namespace connectrpc
+
+test "codes map to the wire names and HTTP statuses in the Connect spec" {
+    let statuses: [u16; 16] = [499, 500, 400, 504, 404, 409, 403, 429, 400, 409, 400, 501, 500, 503, 500, 401]
+    for i in 0..CODES.len {
+        assert CODES[i].http_status() == statuses[i]
+        assert Code.from_wire(CODES[i].wire_name()) == .Some(CODES[i])
+    }
+    assert Code.from_wire("NOT_FOUND") == .None
+    assert Code.from_wire("cancelled") == .None
+}
+
+test "a status without a Connect error body still gets a code" {
+    assert Code.from_http_status(400) == .Internal
+    assert Code.from_http_status(401) == .Unauthenticated
+    assert Code.from_http_status(403) == .PermissionDenied
+    assert Code.from_http_status(404) == .Unimplemented
+    for status in [429u16, 502, 503, 504] { assert Code.from_http_status(status) == .Unavailable }
+    for status in [204u16, 302, 409, 500] { assert Code.from_http_status(status) == .Unknown }
+}
+
+test "an error survives JSON, details included" {
+    let e = Error.new(.NotFound, "no \"pet\"\n")
+        .with_detail(ErrorDetail { type_name: "acme.v1.Hint", value: [0, 255, 1, 2] })
+        .with_detail(ErrorDetail { type_name: "acme.v1.Empty" })
+    let json = e.to_json()
+    assert json == "{\"code\":\"not_found\",\"message\":\"no \\\"pet\\\"\\n\",\"details\":[{\"type\":\"acme.v1.Hint\",\"value\":\"AP8BAg\"},{\"type\":\"acme.v1.Empty\",\"value\":\"\"}]}"
+    assert Error.from_json(json, .Unknown) == .Some(e)
+    assert Error { code: .Internal }.to_json() == "{\"code\":\"internal\"}"
+}
+
+test "error JSON tolerates extra fields, padding and a missing or unknown code" {
+    let json = "{\"message\":\"m\",\"extra\":[1],\"details\":[{\"type\":\"T\",\"value\":\"AQ==\",\"debug\":{\"a\":1}}]}"
+    let want = Error.new(.Unavailable, "m").with_detail(ErrorDetail { type_name: "T", value: [1] })
+    assert Error.from_json(json, .Unavailable) == .Some(want)
+    assert Error.from_json("{\"code\":\"nope\",\"message\":\"m\"}", .Aborted) == .Some(Error.new(.Aborted, "m"))
+}
+
+test "a body that is not a Connect error is refused" {
+    for json in ["", "null", "[]", "{", "{\"code\":1}", "{\"code\":\"internal\",\"details\":[{\"type\":\"T\",\"value\":\"*\"}]}"] {
+        assert Error.from_json(json, .Unknown) == .None
+    }
+}
