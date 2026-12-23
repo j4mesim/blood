@@ -1,0 +1,12 @@
+/// `connectrpc.conformance`: the client and server that Connect's conformance suite drives to check
+/// `connectrpc`. README.md says how to run it.
+Package {
+    name: "connectrpc.conformance"
+    src: "."
+    entry: "connectrpc.conformance.main"
+    deps: [
+        Dep { name: "connectrpc", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "proto", caps: [] }
+    ]
+}
