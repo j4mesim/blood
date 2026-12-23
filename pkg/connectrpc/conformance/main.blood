@@ -103,5 +103,5 @@ priv fn from_code(code: connectrpc.Code) -> connectrpc.conformance.v1.Code {
     for i in 0..CODES.len {
         if CODES[i] == code { return connectrpc.conformance.v1.Code.from_i32(i.to_i32() + 1) }
     }
-    .UnknownError
+    .UnknownValue
 }

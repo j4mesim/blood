@@ -195,6 +195,7 @@ priv fn to_snake_case(name: str) -> str {
 }
 
 /// Strips an enum-name prefix (`STAGE_`) from an enum value before UpperCamel conversion.
+/// `STAGE_UNKNOWN` becomes `UnknownValue`, because every generated enum has an `Unknown(i32)`.
 priv fn enum_variant_name(enum_name: str, value_name: str) -> str {
     let prefix: str = to_screaming_snake(enum_name)
     let with_us: str = "${prefix}_"
@@ -203,6 +204,8 @@ priv fn enum_variant_name(enum_name: str, value_name: str) -> str {
     let camel: str = to_upper_camel(tail)
     if camel.len > 0 && camel.byte(0) >= '0' && camel.byte(0) <= '9' {
         "V${camel}"
+    } else if camel == "Unknown" {
+        "UnknownValue"
     } else {
         camel
     }

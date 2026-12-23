@@ -15,4 +15,4 @@ connectconformance --conf pkg/connectrpc/conformance/config.yaml --mode client -
 
 ## Generated code
 
-`generated/` is `bproto --connect`'s output for the suite's `config`, `service`, `server_compat` and `client_compat` schemas, and the `google.protobuf` ones they import. `config.proto` has one change: `CODE_UNKNOWN` is renamed `CODE_UNKNOWN_ERROR`, because `bproto` refuses an enum value whose Blood name is `Unknown`. The number stays 2, so the wire format is the same.
+`generated/` is `bproto --connect`'s output for the suite's `config`, `service`, `server_compat` and `client_compat` schemas, and the `google.protobuf` ones they import.

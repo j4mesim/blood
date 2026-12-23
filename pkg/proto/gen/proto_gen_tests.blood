@@ -98,6 +98,17 @@ priv fn contains_text(haystack: str, needle: str) -> bool {
     false
 }
 
+test "an enum value named UNKNOWN stays apart from the variant for unlisted numbers" {
+    let built: SchemaResult = build_one("e.proto", "syntax = \"proto3\";\npackage p;\nenum Status { STATUS_UNKNOWN = 0; STATUS_OK = 1; }\nmessage M { Status status = 1; }\n")
+    assert built.diagnostics.is_empty()
+    let .Some(schema) = built.schema else { assert false; return }
+    let .Some(file) = generate_file(schema, "e.proto") else { assert false; return }
+    need_line(file.content, "    UnknownValue,")
+    need_line(file.content, "        0 => .UnknownValue,")
+    need_line(file.content, "    pub status: Status = .UnknownValue,")
+    need_line(file.content, "        other => .Unknown(other),")
+}
+
 test "BuildLog schema parses, validates, and generates deterministic message and service bindings" {
     let src: str = BUILDLOG_PROTO
     let built: SchemaResult = build_one("proto/buildlog/v1/buildlog.proto", src)

@@ -163,9 +163,9 @@ test "E04 reports Blood name collisions with both spans" {
     assert unknown_field.code is Code.BloodNameCollision
     assert diag_text(unknown_field).contains("unknown")
 
-    let enum_unknown: Diagnostic = one_diag("eu.proto", "syntax = \"proto3\";\npackage p;\nenum E { E_UNKNOWN = 0; }\n")
+    let enum_unknown: Diagnostic = one_diag("eu.proto", "syntax = \"proto3\";\npackage p;\nenum E { E_UNKNOWN = 0; E_UNKNOWN_VALUE = 1; }\n")
     assert enum_unknown.code is Code.BloodNameCollision
-    assert diag_text(enum_unknown).contains("Unknown")
+    assert diag_text(enum_unknown).contains("UnknownValue")
 
     let variant_col: Diagnostic = one_diag("ev.proto", "syntax = \"proto3\";\npackage p;\nenum E { E_ZERO = 0; E_FOO_BAR = 1; E_FooBar = 2; }\n")
     assert variant_col.code is Code.BloodNameCollision
