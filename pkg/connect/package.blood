@@ -5,6 +5,7 @@ Package {
     caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     test_caps: [.Clock]
     deps: [Dep { name: "http", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
+    test_deps: [Dep { name: "verify" }]
     batches: [
         Batch { name: "connect", include: ["pkg/connect/*.blood"], exclude: ["pkg/connect/*_tests.blood"] }
         Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/connect/*_tests.blood"] }

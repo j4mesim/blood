@@ -1,0 +1,192 @@
+/// Property tests for everything that reads bytes from the other side. Each one states the rule a
+/// second time, more plainly than the code does, and compares. `blood test --seeds 0:500` goes deeper.
+namespace connect
+
+priv const TRIALS: u64 = 150
+
+priv const NAMES: [str; 5] = ["x-a", "X-A", "trailer-x", "Trailer-X-Bin", "trailer-"]
+priv const TYPES: [str; 8] = [
+    "application/proto", "Application/Proto; charset=utf-8", " application/proto ;", "application/json",
+    "application/protobuf", "application/grpc", "text/html", "",
+]
+priv const ENCODINGS: [str; 4] = ["identity", "Identity", "gzip", "br"]
+
+priv fn draw_error(mut t: std.Tape) -> Error {
+    let e = Error { code: CODES[t.pick(16)], message: t.utf8(20) }
+    for _i in 0..t.pick(4) {
+        e.details.push(ErrorDetail { type_name: t.utf8(12), value: t.bytes(12) })
+    }
+    e
+}
+
+test "fuzz: every error survives JSON" (seed: u64) {
+    verify.property(name: "connect_error_json", seed: seed + 1, trials: TRIALS) { mut t =>
+        let e = draw_error(mut t)
+        Error.from_json(e.to_json(), .Unknown) == .Some(e)
+    }
+}
+
+test "fuzz: damaged error JSON is refused or read as an error that survives JSON" (seed: u64) {
+    verify.property(name: "connect_error_damage", seed: seed + 1, trials: TRIALS) { mut t =>
+        let text = draw_error(mut t).to_json()
+        let json: [u8] = text
+        let bytes = json.to_vec()
+        for _i in 0..t.pick(4) + 1 {
+            let at = t.pick(bytes.len())
+            match t.pick(3) {
+                0 => bytes[at] = t.draw<u8>(),
+                1 => bytes.truncate(at + 1),
+                _ => bytes.push(t.draw<u8>()),
+            }
+        }
+        match Error.from_json(bytes, .Aborted) {
+            .Some(e) => Error.from_json(e.to_json(), .Unknown) == .Some(e),
+            .None => true,
+        }
+    }
+}
+
+test "fuzz: a timeout is 1 to 10 digits" (seed: u64) {
+    let palette: [u8; 14] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '9', '9', '-', ' ']
+    verify.property(name: "connect_timeout", seed: seed + 1, trials: TRIALS) { mut t =>
+        let value = ""
+        let digits = true
+        for _i in 0..t.pick(13) {
+            let b = palette[t.pick(palette.len)]
+            if b == '-' || b == ' ' { digits = false }
+            value.push(std.text.from_scalar(b.to_u32()))
+        }
+        let valid = digits && value.len() >= 1 && value.len() <= 10
+        parse_timeout(value) == (if valid { .Some(std.text.parse_u64(value) ?? 0) } else { .None })
+    }
+}
+
+test "fuzz: splitting trailers loses nothing and keeps the order" (seed: u64) {
+    verify.property(name: "connect_trailers", seed: seed + 1, trials: TRIALS) { mut t =>
+        let all = http.ClientHeaders.new()
+        let headers = http.ClientHeaders.new()
+        let trailers = http.ClientHeaders.new()
+        for _i in 0..t.pick(8) {
+            let pick = t.pick(NAMES.len)
+            let value = "${t.pick(100)}"
+            all.append(NAMES[pick], value) ?? ()
+            match pick {
+                2 => trailers.append("x", value) ?? (),
+                3 => trailers.append("X-Bin", value) ?? (),
+                _ => headers.append(NAMES[pick], value) ?? (),
+            }
+        }
+        match (try split_trailers(all)) {
+            .Ok((h, tr)) => h == headers && tr == trailers,
+            .Err(_) => false,
+        }
+    }
+}
+
+priv const LIMIT: u64 = 8
+
+priv layer FuzzApp: http.App needs { std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Post, "/s/M", 0)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) { return res }
+        serve_unary(req, ServerOptions { max_request_bytes: LIMIT }, { call, body => try fuzz_echo(mut call, body) })
+    }
+}
+
+priv fn fuzz_echo(mut call: ServerCall, body: [u8]) -> Vec<u8> fails { Error } {
+    call.response_trailers.append("ran", "1") ?? ()
+    if body.len() > 0 && body[0] == 'e' { fail Error.new(.Aborted, "asked to") }
+    body.to_vec()
+}
+
+test "fuzz: the server answers every request as the protocol says" (seed: u64) {
+    let versions: [str; 4] = ["1", "2", "", "1.0"]
+    let timeouts: [str; 7] = ["1", "9999999999", "0", "0000000000", "10000000000", "-5", "5s"]
+    provide { std.sys.Clock.Test, FuzzApp } {
+        verify.property(name: "connect_server", seed: seed + 1, trials: TRIALS) { mut t =>
+            let kind = t.pick(TYPES.len)
+            // Each header is left out half of the time, so later checks are reached too.
+            let version = t.pick(versions.len * 2)
+            let encoding = t.pick(ENCODINGS.len * 2)
+            let timeout = t.pick(timeouts.len * 2)
+            let body = t.bytes(LIMIT + 2)
+            let raw = std.bytes.Bytes.new()
+            raw.push_str("POST /s/M HTTP/1.1\r\nHost: a\r\nContent-Length: ${body.len()}\r\nContent-Type: ${TYPES[kind]}\r\n")
+            if version < versions.len { raw.push_str("connect-protocol-version: ${versions[version]}\r\n") }
+            if encoding < ENCODINGS.len { raw.push_str("content-encoding: ${ENCODINGS[encoding]}\r\n") }
+            if timeout < timeouts.len { raw.push_str("Connect-Timeout-Ms: ${timeouts[timeout]}\r\n") }
+            raw.push_str("\r\n")
+            raw.push_bytes(body)
+
+            let refused: Option<Code> = if version >= 1 && version < versions.len { .Some(.InvalidArgument) }
+                else if encoding == 2 || encoding == 3 { .Some(.Unimplemented) }
+                else if timeout >= 4 && timeout < timeouts.len { .Some(.InvalidArgument) }
+                else if timeout == 2 || timeout == 3 { .Some(.DeadlineExceeded) }
+                else if body.len() > LIMIT { .Some(.ResourceExhausted) }
+                else { .None }
+            let failed = body.len() > 0 && body[0] == 'e'
+
+            let res = http.call_raw(raw.view_of(), http.Config {})
+            let ran = false
+            for (name, _) in res.headers { if name.eq_ignore_ascii_case("trailer-ran") { ran = true } }
+            if kind > 2 {
+                res.status == 415 && !ran
+            } else if refused is .Some(code) {
+                res.status == code.http_status() && !ran && json_code_of(res.body) == .Some(code)
+            } else if failed {
+                res.status == 409 && ran && json_code_of(res.body) == .Some(.Aborted)
+            } else {
+                res.status == 200 && ran && res.body == body
+            }
+        }
+    }
+}
+
+priv fn json_code_of(body: [u8]) -> Option<Code> {
+    match Error.from_json(body, .Unknown) {
+        .Some(e) => .Some(e.code),
+        .None => .None,
+    }
+}
+
+priv fn fuzz_call() -> Result<Reply, CallFailure> needs { http.Client } { try unary("https://a.test", "s/M", []) }
+
+test "fuzz: the client gives every response a message or the right code" (seed: u64) {
+    let statuses: [u16; 12] = [200, 200, 200, 204, 400, 401, 403, 404, 429, 500, 503, 599]
+    verify.property(name: "connect_client", seed: seed + 1, trials: TRIALS) { mut t =>
+        let status = statuses[t.pick(statuses.len)]
+        let kind = t.pick(TYPES.len)
+        let encoding = t.pick(ENCODINGS.len * 3)
+        let sent = draw_error(mut t)
+        let is_error = t.bool()
+        let text = sent.to_json()
+        let json: [u8] = text
+        let body = if is_error { json.to_vec() } else { t.bytes(16) }
+
+        let inferred: Code = match status {
+            400 => .Internal,
+            401 => .Unauthenticated,
+            403 => .PermissionDenied,
+            404 => .Unimplemented,
+            429 | 503 => .Unavailable,
+            _ => .Unknown,
+        }
+        let want: Option<Code> = if encoding == 2 || encoding == 3 { .Some(.Internal) }
+            else if status == 200 && kind <= 2 { .None }
+            else if status == 200 { .Some(if kind == 3 { .Internal } else { .Unknown }) }
+            else if kind == 3 && is_error { .Some(sent.code) }
+            else { .Some(inferred) }
+
+        let headers = http.ClientHeaders.new()
+        headers.append("content-type", TYPES[kind].trim()) ?? ()
+        headers.append("trailer-t", "1") ?? ()
+        if encoding < ENCODINGS.len { headers.append("content-encoding", ENCODINGS[encoding]) ?? () }
+        let route = http.StubRoute.ok(.Post, .Exact { path: "/s/M" }, status, move headers, body.clone())
+        provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+            match fuzz_call() {
+                .Ok(reply) => want == .None && reply.message == body && reply.trailers.get("t") == .Some("1"),
+                .Err(e) => want == .Some(e.error.code) && e.trailers.get("t") == .Some("1"),
+            }
+        }
+    }
+}
