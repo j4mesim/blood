@@ -1,0 +1,60 @@
+/// Runs `blood test pkg/connect/` once for each bug in [[MUTANTS]].
+namespace connect.mutants
+
+priv enum Verdict {
+    Caught,
+    Missed,
+    /// The bug doesn't apply or doesn't compile, so it proves nothing.
+    Invalid,
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { run()? } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("connect.mutants: a file or `blood` couldn't be used; run it from the repo root")
+                2
+            },
+        }
+    }
+}
+
+priv fn run() -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let clean = test_output()?
+    if !clean.contains(" failed=0 ") || !clean.contains(" refused=0") {
+        std.sys.Stdio.eprintln("connect.mutants: the tests must pass before any bug is added")
+        return 2
+    }
+    let caught: u64 = 0
+    for m in MUTANTS {
+        let label = match try_mutant(m)? {
+            .Caught => { caught += 1; "caught " },
+            .Missed => "MISSED ",
+            .Invalid => "INVALID",
+        }
+        std.sys.Stdio.write_out("${label} ${m.file}: ${m.bug}\n")?
+    }
+    std.sys.Stdio.write_out("${caught} of ${MUTANTS.len} bugs caught\n")?
+    if caught == MUTANTS.len { 0 } else { 1 }
+}
+
+priv fn try_mutant(m: Mutant) -> Verdict needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let path = "pkg/connect/${m.file}.blood"
+    let source = std.text.from_utf8_lossy(std.sys.Fs.read(path)?)
+    let parts = std.text.split(source, m.from)
+    if parts.len() != 2 { return .Invalid }
+    defer { std.sys.write_text(path, source) ?? () }
+    std.sys.write_text(path, "${parts[0]}${m.to}${parts[1]}")?
+    let out = test_output()?
+    if !out.contains(" refused=0") { .Invalid }
+        else if out.contains(" failed=0 ") { .Missed }
+        else { .Caught }
+}
+
+priv fn test_output() -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("blood")
+    std.sys.arg(mut cmd, "test")
+    std.sys.arg(mut cmd, "pkg/connect/")
+    let out = std.sys.Process.run_status(cmd)?
+    "${out.stdout}${out.stderr}"
+}
