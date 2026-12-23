@@ -11,6 +11,8 @@ connectconformance --conf pkg/connectrpc/conformance/config.yaml --mode server -
 connectconformance --conf pkg/connectrpc/conformance/config.yaml --mode client -- target/connect-conformance client
 ```
 
+`.github/workflows/connect.yml` runs both, once normally and once with AddressSanitizer. `lsan.supp` leaves out what Blood's thread pool allocates once at startup and never frees; any other leak fails the run.
+
 ## Generated code
 
 `generated/` is `bproto`'s output for the suite's `config`, `service`, `server_compat` and `client_compat` schemas, and the `google.protobuf` ones they import. `config.proto` has one change: `CODE_UNKNOWN` is renamed `CODE_UNKNOWN_ERROR`, because `bproto` refuses an enum value whose Blood name is `Unknown`. The number stays 2, so the wire format is the same.

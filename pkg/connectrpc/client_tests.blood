@@ -43,6 +43,7 @@ test "a call sends the protocol headers and splits the trailers" {
         assert sent[0].headers.get("connect-protocol-version") == .Some("1")
         assert sent[0].headers.get("connect-timeout-ms") == .Some("250")
         assert sent[0].headers.get("x-tag") == .Some("a")
+        assert sent[0].headers.get("accept-encoding") == .Some("identity")
         assert sent[0].timeout.total_ms == 250
     }
 }
@@ -75,6 +76,32 @@ test "transport failures get a code" {
         match (try call_echo(CallOptions { max_response_bytes: 4 })) {
             .Ok(_) => assert false,
             .Err(e) => assert e.error.code == .ResourceExhausted,
+        }
+    }
+}
+
+test "a timeout is capped at ten digits, and zero still ends the call" {
+    provide { http.Client.Stub(reply_with(200, [("content-type", "application/proto")], "")?) } {
+        let _ = call_echo(CallOptions { timeout_ms: .Some(10_000_000_000) })?
+        let _ = call_echo(CallOptions { timeout_ms: .Some(0) })?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].headers.get("connect-timeout-ms") == .Some("9999999999")
+        assert sent[1].headers.get("connect-timeout-ms") == .Some("0")
+        assert sent[1].timeout.total_ms == 1
+    }
+}
+
+test "a timeout and a cancelled call keep their own codes" {
+    let cases: [(http.RequestError, Code); 4] = [
+        (.Timeout { phase: .Total }, .DeadlineExceeded),
+        (.Cancelled, .Canceled),
+        (.Insecure, .InvalidArgument),
+        (.Connect { detail: "refused" }, .Unavailable),
+    ]
+    for (kind, code) in cases {
+        let route = http.StubRoute.err(.Post, .Any, kind.clone())
+        provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+            assert echo_failure().error.code == code
         }
     }
 }

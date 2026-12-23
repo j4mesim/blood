@@ -1,0 +1,6 @@
+/// `connectrpc.mutants`: puts one bug at a time into `connectrpc` and checks that its tests notice.
+Package {
+    name: "connectrpc.mutants"
+    src: "."
+    entry: "connectrpc.mutants.main"
+}

@@ -79,6 +79,8 @@ test "requests that break the protocol never reach the handler" {
             assert json_code(res) == .Some(code)
             assert res.header("trailer-x-cost") == .None
         }
+        // Four bytes is the limit, not past it.
+        assert post("Echo", PROTO, "four").status == 200
         assert http.call(.Get, "/test.v1.Echo/Echo").status == 405
         assert post("Missing", PROTO, "").status == 404
     }

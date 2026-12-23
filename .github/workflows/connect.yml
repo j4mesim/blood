@@ -1,0 +1,151 @@
+name: Connect
+
+# Checks pkg/connectrpc: its tests, longer fuzzing, Connect's own conformance suite, and that the
+# tests notice deliberate bugs. The compiler and the suite are pinned releases.
+on:
+  pull_request:
+    paths:
+      - "pkg/connectrpc/**"
+      - "pkg/http/**"
+      - "pkg/proto/**"
+      - ".github/workflows/connect.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: connect-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WS: /tmp/connect-workspace
+  BLOOD_URL: https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-x86_64.tar.gz
+  BLOOD_SHA256: 1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8
+  SUITE_URL: https://github.com/connectrpc/conformance/releases/download/v1.0.9/connectconformance-v1.0.9-Linux-x86_64.tar.gz
+  SUITE_SHA256: c29bea3bacd3c3432253dd93a0dac42314b51bc16de4b402d7b5b962af8a487f
+
+jobs:
+  checks:
+    name: tests, fuzzing and conformance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - &install
+        name: Install Blood
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/blood.tar.gz" "$BLOOD_URL"
+          echo "$BLOOD_SHA256  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/blood"
+          tar xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - &workspace
+        name: Load only the packages connectrpc needs
+        # The whole repository takes more memory than this runner has.
+        run: |
+          mkdir -p "$WS/pkg"
+          cp -R std "$WS/std"
+          for package in connectrpc http proto quic schedule tls verify; do cp -R "pkg/$package" "$WS/pkg/$package"; done
+          echo 'Workspace { members: ["std", "pkg/**"] }' > "$WS/workspace.blood"
+          cd "$WS"
+          blood load .
+      - name: Install the conformance suite
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/suite.tar.gz" "$SUITE_URL"
+          echo "$SUITE_SHA256  $RUNNER_TEMP/suite.tar.gz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/suite"
+          tar xzf "$RUNNER_TEMP/suite.tar.gz" -C "$RUNNER_TEMP/suite"
+          echo "$RUNNER_TEMP/suite" >> "$GITHUB_PATH"
+      - name: Check and lint
+        working-directory: ${{ env.WS }}
+        run: |
+          blood check pkg/connectrpc/ pkg/connectrpc/conformance/ pkg/connectrpc/mutants/
+          blood lint pkg/connectrpc/
+      - name: Test
+        working-directory: ${{ env.WS }}
+        run: |
+          blood test pkg/connectrpc/
+          blood test pkg/connectrpc/ --asan
+          blood test pkg/connectrpc/ --ubsan
+      - name: Use it from another repository
+        # Names can clash there that don't in this workspace: `connect` did, with `http.connect`.
+        # A user has the released `std`, so the package goes on top of the release, not of `dev`.
+        env:
+          BLOOD_PKG_ALLOW_LOCAL: "1"
+        run: |
+          release="$RUNNER_TEMP/release"
+          git clone -q -c advice.detachedHead=false --depth 1 --branch v0.0.19 https://github.com/anomalyco/blood "$release"
+          cp -R pkg/connectrpc "$release/pkg/connectrpc"
+          git -C "$release" add pkg/connectrpc
+          git -C "$release" -c user.name=ci -c user.email=ci@localhost commit -qm connectrpc
+          mkdir -p "$RUNNER_TEMP/consumer/src" && cd "$RUNNER_TEMP/consumer"
+          source=".Git { url: \"file://$release\", rev: \"$(git -C "$release" rev-parse HEAD)\""
+          caps="caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]"
+          cat > package.blood <<END
+          Package {
+              name: "consumer"
+              src: "src"
+              deps: [
+                  Dep { name: "connectrpc", source: $source, path: "pkg/connectrpc" }, $caps }
+                  Dep { name: "http", source: $source, path: "pkg/http" }, $caps }
+              ]
+              grants: [
+                  Grant { via: ["http", "schedule"], caps: [.Clock] }
+                  Grant { via: ["http", "tls"], caps: [.Fs] }
+                  Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+              ]
+          }
+          END
+          cat > src/consumer.blood <<'END'
+          namespace consumer
+          pub fn answer(req: http.Request) -> http.Response needs { std.sys.Clock } {
+              connectrpc.serve_unary(req, connectrpc.ServerOptions {}, { _call, body => .Ok(body.to_vec()) })
+          }
+          END
+          blood pkg lock
+          blood check
+      - name: Fuzz
+        working-directory: ${{ env.WS }}
+        run: blood test pkg/connectrpc/ -k fuzz --release --seeds 0:2000
+      - name: Conformance
+        working-directory: ${{ env.WS }}
+        run: |
+          blood build connectrpc.conformance.main -o target/connect-conformance
+          for mode in server client; do
+            connectconformance --conf pkg/connectrpc/conformance/config.yaml --mode "$mode" \
+              --report-json "$RUNNER_TEMP/$mode.json" -- target/connect-conformance "$mode"
+          done
+      - name: Conformance with AddressSanitizer
+        working-directory: ${{ env.WS }}
+        env:
+          LSAN_OPTIONS: suppressions=/tmp/connect-workspace/pkg/connectrpc/conformance/lsan.supp
+        run: |
+          blood build --asan connectrpc.conformance.main -o target/connect-conformance-asan
+          for mode in server client; do
+            connectconformance --conf pkg/connectrpc/conformance/config.yaml --mode "$mode" -- target/connect-conformance-asan "$mode"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: conformance-reports
+          path: ${{ runner.temp }}/*.json
+          if-no-files-found: ignore
+
+  mutants:
+    name: tests notice deliberate bugs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - *install
+      - *workspace
+      - name: Run the tests once for each bug
+        working-directory: ${{ env.WS }}
+        run: |
+          blood build connectrpc.mutants.main -o target/connect-mutants
+          target/connect-mutants
