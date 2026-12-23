@@ -1,0 +1,97 @@
+name: Connect
+
+# Checks pkg/connect: its tests, longer fuzzing, Connect's own conformance suite, and that the
+# tests notice deliberate bugs. The compiler and the suite are pinned releases.
+on:
+  pull_request:
+    paths:
+      - "pkg/connect/**"
+      - "pkg/http/**"
+      - ".github/workflows/connect.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: connect-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_URL: https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-x86_64.tar.gz
+  BLOOD_SHA256: 1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8
+  SUITE_URL: https://github.com/connectrpc/conformance/releases/download/v1.0.9/connectconformance-v1.0.9-Linux-x86_64.tar.gz
+  SUITE_SHA256: c29bea3bacd3c3432253dd93a0dac42314b51bc16de4b402d7b5b962af8a487f
+
+jobs:
+  checks:
+    name: tests, fuzzing and conformance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - &install
+        name: Install Blood
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/blood.tar.gz" "$BLOOD_URL"
+          echo "$BLOOD_SHA256  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/blood"
+          tar xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - name: Install the conformance suite
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/suite.tar.gz" "$SUITE_URL"
+          echo "$SUITE_SHA256  $RUNNER_TEMP/suite.tar.gz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/suite"
+          tar xzf "$RUNNER_TEMP/suite.tar.gz" -C "$RUNNER_TEMP/suite"
+          echo "$RUNNER_TEMP/suite" >> "$GITHUB_PATH"
+      - name: Check and lint
+        run: |
+          blood load .
+          blood check pkg/connect/ pkg/connect/conformance/ pkg/connect/mutants/
+          blood lint pkg/connect/
+      - name: Test
+        run: |
+          blood test pkg/connect/
+          blood test pkg/connect/ --asan
+          blood test pkg/connect/ --ubsan
+      - name: Fuzz
+        run: blood test pkg/connect/ -k fuzz --release --seeds 0:2000
+      - name: Conformance
+        run: |
+          blood build connect.conformance.main -o target/connect-conformance
+          for mode in server client; do
+            connectconformance --conf pkg/connect/conformance/config.yaml --mode "$mode" \
+              --report-json "$RUNNER_TEMP/$mode.json" -- target/connect-conformance "$mode"
+          done
+      - name: Conformance with AddressSanitizer
+        env:
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/pkg/connect/conformance/lsan.supp
+        run: |
+          blood build --asan connect.conformance.main -o target/connect-conformance-asan
+          for mode in server client; do
+            connectconformance --conf pkg/connect/conformance/config.yaml --mode "$mode" -- target/connect-conformance-asan "$mode"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: conformance-reports
+          path: ${{ runner.temp }}/*.json
+          if-no-files-found: ignore
+
+  mutants:
+    name: tests notice deliberate bugs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - *install
+      - name: Run the tests once for each bug
+        run: |
+          blood load .
+          blood build connect.mutants.main -o target/connect-mutants
+          target/connect-mutants
