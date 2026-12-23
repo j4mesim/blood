@@ -1,7 +1,7 @@
 /// Manifest-owned stale-output verification for `bproto generate --prune`.
 namespace bproto;
 
-/// Extracts the `source-sha256` digest from a generated `.pb.blood` / `.grpc.blood` header.
+/// Extracts the `source-sha256` digest from a generated `.pb.blood` or sidecar header.
 priv fn generated_header_sha(bytes: Vec<u8>) -> Option<str> {
     let raw: [u8] = bytes.view_of()
     if raw.len() == 0 { return .None }
@@ -67,12 +67,14 @@ priv fn old_schema_output_hashes_with_limit(proto_path: str, rows: Vec<ManifestR
     let source_hash: Map<str, str> = Map.new<str, str>()
     let requested: Vec<str> = []
     let had_grpc: bool = false
+    let had_connect: bool = false
     for i in 0..rows.len() {
         let r: ManifestRow = rows[i]
         if !is_sha256_hex(r.source_sha256) {
             fail fail_msg(unverifiable_source_message(stale_output, r.source))
         }
         if r.output.ends_with(".grpc.blood") { had_grpc = true }
+        if r.output.ends_with(".connect.blood") { had_connect = true }
         match source_hash.get_cloned_str(r.source) {
             .Some(prev) => if prev != r.source_sha256 {
                 fail fail_msg(unverifiable_source_message(stale_output, r.source))
@@ -143,6 +145,7 @@ priv fn old_schema_output_hashes_with_limit(proto_path: str, rows: Vec<ManifestR
         .Some(v) => v,
         .None => fail fail_msg(unverifiable_rebuild_message(stale_output)),
     }
+    if had_connect { proto.gen.add_connect_sidecars(schema, mut old_generated) }
     let hashes: Map<str, str> = Map.new<str, str>()
     for i in 0..old_generated.len() {
         let g: proto.gen.GeneratedFile = old_generated[i]

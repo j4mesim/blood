@@ -12,9 +12,10 @@ pub struct CallOptions {
     pub max_response_bytes: u64 = 4_194_304,
 }
 
-/// A successful call: the message bytes and the response's metadata.
-pub struct Reply {
-    pub message: Vec<u8>,
+/// A successful call: the message and the response's metadata. [[unary]] returns the message's bytes,
+/// and a generated client the decoded message.
+pub struct Reply<T> {
+    pub message: T,
     pub headers: http.ClientHeaders,
     pub trailers: http.ClientHeaders,
 }
@@ -35,7 +36,7 @@ pub fn unary(
     procedure: str,
     move message: Vec<u8>,
     options: CallOptions = CallOptions {},
-) -> Reply needs { http.Client } fails { CallFailure } {
+) -> Reply<Vec<u8>> needs { http.Client } fails { CallFailure } {
     let req = try { request(base_url, procedure, move message, options)? } catch {
         e => fail CallFailure { error: Error.new(.InvalidArgument, std.text.show(e)) },
     }

@@ -149,7 +149,7 @@ priv fn json_code_of(body: [u8]) -> Option<Code> {
     }
 }
 
-priv fn fuzz_call() -> Result<Reply, CallFailure> needs { http.Client } { try unary("https://a.test", "s/M", []) }
+priv fn fuzz_call() -> Result<Reply<Vec<u8>>, CallFailure> needs { http.Client } { try unary("https://a.test", "s/M", []) }
 
 test "fuzz: the client gives every response a message or the right code" (seed: u64) {
     let statuses: [u16; 12] = [200, 200, 200, 204, 400, 401, 403, 404, 429, 500, 503, 599]

@@ -30,7 +30,7 @@ pub fn ServerCall.check_deadline(call: ServerCall) needs { std.sys.Clock } fails
     }
 }
 
-/// Answers `req`, a POST to a procedure's route, with what `handler` returns for its message bytes.
+/// Answers `req`, a POST to a procedure's path, with what `handler` returns for its message bytes.
 /// A failure becomes a Connect error. `handler` doesn't run when the request breaks the protocol, is
 /// too large, or arrives with no time left.
 pub fn serve_unary(
@@ -38,6 +38,7 @@ pub fn serve_unary(
     options: ServerOptions,
     handler: |mut ServerCall, [u8]| -> Result<Vec<u8>, Error>,
 ) -> http.Response needs { std.sys.Clock } {
+    if req.method() != .Post { return http.Response.wrong_method("POST") }
     let content_type = req.header("content-type") ?? ""
     if !is_media_type(content_type, CONTENT_TYPE_PROTO) {
         return http.Response.empty(415).with_header("Accept-Post", CONTENT_TYPE_PROTO)

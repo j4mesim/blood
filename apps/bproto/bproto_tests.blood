@@ -212,7 +212,7 @@ test "descriptor-set flag generates and checks through the shared model" {
 test "checked-in generated bindings match testdata schemas byte for byte" {
     provide { std.sys.SystemFs } {
         let args: Vec<str> = [
-            "check", "--grpc", "--proto-path", "apps/bproto/testdata", "--out", "apps/bproto/generated",
+            "check", "--grpc", "--connect", "--proto-path", "apps/bproto/testdata", "--out", "apps/bproto/generated",
             "buildlog/v1/buildlog.proto", "warehouse/common.proto", "warehouse/catalog.proto", "ledger/v1/ledger.proto",
             "transport/v1/routes.proto",
         ]

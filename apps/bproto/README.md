@@ -1,15 +1,15 @@
 # bproto
 
 Protobuf v3 schema binding generator for Blood: emits deterministic message codecs (`.pb.blood`),
-optional typed gRPC service sidecars (`.grpc.blood`), and a sorted `bproto.manifest`; `check`
+optional typed gRPC and Connect service sidecars (`.grpc.blood`, `.connect.blood`), and a sorted `bproto.manifest`; `check`
 verifies a generated tree byte for byte against the schemas and manifest.
 
 ## CLI
 
-    bproto generate --out DIR [--proto-path DIR] [--grpc] [--prune] <files...>
-    bproto check    --out DIR [--proto-path DIR] [--grpc] <files...>
-    bproto generate --out DIR [--grpc] [--prune] --descriptor-set FILE
-    bproto check    --out DIR [--grpc] --descriptor-set FILE
+    bproto generate --out DIR [--proto-path DIR] [--grpc] [--connect] [--prune] <files...>
+    bproto check    --out DIR [--proto-path DIR] [--grpc] [--connect] <files...>
+    bproto generate --out DIR [--grpc] [--connect] [--prune] --descriptor-set FILE
+    bproto check    --out DIR [--grpc] [--connect] --descriptor-set FILE
     bproto export   --out DIR [--proto-path DIR] [--edition proto3|2024] [--descriptor-out FILE] [--check] (<files...> | --descriptor-set FILE)
     bproto lock     (--init|--update) [--lock FILE] [--proto-path DIR] [--grpc] [--edition proto3|2024] (<files...> | --descriptor-set FILE)
     bproto check    --against FILE [--rules WIRE_JSON|WIRE|PACKAGE|FILE] [--proto-path DIR] [--grpc] [--edition proto3|2024] (<files...> | --descriptor-set FILE)
@@ -20,6 +20,10 @@ verifies a generated tree byte for byte against the schemas and manifest.
   `--proto-path/...` prefix is accepted). Imports load transitively from `--proto-path`.
 - `--grpc` adds `<stem>.grpc.blood` for schema files that declare services; generated sidecars
   need the `grpc` package dependency. Message-only files get no sidecar.
+- `--connect` adds `<stem>.connect.blood` in the same way, for
+  [`connectrpc`](../../pkg/connectrpc/README.md); it needs `connectrpc` and `http`. Its names live in
+  `<package>.connect`, so it works with or without `--grpc`. Streaming methods are left out and named
+  in a comment.
 - `--descriptor-set FILE` reads a binary `FileDescriptorSet` instead of `.proto` operands and
   cannot be combined with `<files...>`.
 - `--prune` on `generate` allows replacing a manifest-owned schema set: stale generated
@@ -42,7 +46,7 @@ verifies a generated tree byte for byte against the schemas and manifest.
 parent directories. One command owns an output tree: list every schema file for that tree in the
 same invocation, or pass `--prune` to safely replace the manifest's schema set and remove its
 verified stale outputs. `check` reports missing outputs, outdated bytes, a missing or outdated
-manifest, and stale `.pb.blood` / `.grpc.blood` files. `export --check` reports missing or
+manifest, and stale `.pb.blood` / `.grpc.blood` / `.connect.blood` files. `export --check` reports missing or
 outdated exported `.proto` files and `--descriptor-out` without writing.
 
 - exit `0`: generated, or `check` clean

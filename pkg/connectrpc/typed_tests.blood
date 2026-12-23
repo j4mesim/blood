@@ -1,0 +1,39 @@
+/// Tests for `decode_request` and `decode_reply`, with a codec that only takes messages it can hold.
+namespace connectrpc
+
+priv fn decode_text(bytes: [u8], limits: proto.Options) -> Result<str, proto.Error> {
+    if bytes.len() > limits.max_message_bytes || bytes.len() > limits.max_unknown_bytes { return .Err(proto.Error { at: 0, fault: .MessageTooLarge { size: bytes.len(), max: limits.max_message_bytes } }) }
+    if bytes == b"bad" { return .Err(proto.Error { at: 3, fault: .TruncatedVarint }) }
+    .Ok(std.text.from_utf8_lossy(bytes))
+}
+
+priv fn reply_of(message: [u8]) -> Reply<Vec<u8>> fails { http.InvalidHeader } {
+    let reply = Reply { message: message.to_vec(), headers: http.ClientHeaders.new(), trailers: http.ClientHeaders.new() }
+    reply.headers.append("x-a", "1")?
+    reply.trailers.append("x-b", "2")?
+    reply
+}
+
+test "a decoded message may be as large as the transport allowed" {
+    let large = std.text.repeat("x", 5_000_000)
+    assert decode_request(large, { bytes, limits => decode_text(bytes, limits) })? == large
+    let reply = decode_reply(reply_of(large)?, { bytes, limits => decode_text(bytes, limits) })?
+    assert reply.message == large
+    assert reply.headers.get("x-a") == .Some("1")
+    assert reply.trailers.get("x-b") == .Some("2")
+}
+
+test "a malformed message blames whoever sent it and keeps the metadata" {
+    match (try decode_request(b"bad", { bytes, limits => decode_text(bytes, limits) })) {
+        .Ok(_) => assert false,
+        .Err(e) => assert e.code == .InvalidArgument,
+    }
+    match (try decode_reply(reply_of(b"bad")?, { bytes, limits => decode_text(bytes, limits) })) {
+        .Ok(_) => assert false,
+        .Err(e) => {
+            assert e.error.code == .Internal
+            assert e.headers.get("x-a") == .Some("1")
+            assert e.trailers.get("x-b") == .Some("2")
+        },
+    }
+}

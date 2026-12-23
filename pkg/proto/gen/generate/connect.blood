@@ -1,0 +1,140 @@
+/// Connect sidecar generation: `--connect` emits a sibling `.connect.blood` for each file with
+/// services, holding a typed client and a `service` to implement for each of them. The names live in
+/// their own `<package>.connect` namespace, so they can't clash with messages or gRPC sidecars.
+namespace proto.gen;
+
+pub fn blood_connect_output_path(source_path: str) -> str {
+    proto_output_path(source_path, ".connect.blood")
+}
+
+/// The names one method's code needs.
+priv struct ConnectMethod { name: str, procedure: str, input: str, output: str }
+
+priv fn connect_method(schema: Schema, index: GrpcIndex, svc: Service, m: Method) -> ConnectMethod {
+    ConnectMethod {
+        name: to_snake_case(m.name),
+        procedure: "${svc.full_name}/${m.name}",
+        input: connect_type_ref(schema, index, m.input),
+        output: connect_type_ref(schema, index, m.output),
+    }
+}
+
+/// A message's full Blood name: no sidecar shares a namespace with its messages.
+priv fn connect_type_ref(schema: Schema, index: GrpcIndex, proto_full: str) -> str {
+    match index.msgs.lookup_str(proto_full) {
+        .Some((fi, mi)) => blood_qualified(schema.files[fi].package, schema.files[fi].messages[mi].blood_name),
+        .None => escape_ident(proto_full),
+    }
+}
+
+priv fn is_unary(m: Method) -> bool { !m.client_streaming && !m.server_streaming }
+
+/// Says which methods have no code, so that a missing one isn't a mystery.
+priv fn emit_connect_skipped(mut out: str, svc: Service) {
+    let skipped = false
+    for m in svc.methods {
+        if is_unary(m) { continue }
+        append_line(mut out, "// Not generated: `${m.name}` streams, which connectrpc doesn't support yet.")
+        skipped = true
+    }
+    if skipped { append_line(mut out, "") }
+}
+
+priv fn emit_connect_server(mut out: str, svc: Service, methods: [ConnectMethod]) {
+    let name: str = escape_ident(svc.name)
+    let snake: str = to_snake_case(svc.name)
+    append_line(mut out, "/// The server side of `${svc.full_name}`: provide a layer of it, and answer its routes with")
+    append_line(mut out, "/// [[serve_${snake}]].")
+    append_line(mut out, "pub service ${name} {")
+    for m in methods {
+        append_line(mut out, "    fn ${escape_ident(m.name)}(mut call: connectrpc.ServerCall, request: ${m.input}) -> ${m.output} fails { connectrpc.Error }")
+    }
+    append_line(mut out, "}")
+    append_line(mut out, "")
+    append_line(mut out, "/// Adds `${svc.full_name}`'s routes, numbered from `first_id`, and returns the next free id.")
+    append_line(mut out, "pub fn add_${snake}_routes(mut b: http.RouterBuilder, first_id: u32) -> u32 fails { http.RouteConflict } {")
+    for i in 0..methods.len() {
+        append_line(mut out, "    b.add(.Post, \"/${methods[i].procedure}\", first_id + ${i})?")
+    }
+    append_line(mut out, "    first_id + ${methods.len()}")
+    append_line(mut out, "}")
+    append_line(mut out, "")
+    append_line(mut out, "/// Answers a request the router matched to one of [[add_${snake}_routes]]'s routes, under any prefix.")
+    append_line(mut out, "/// `None` means it matched something else, or nothing.")
+    append_line(mut out, "pub fn serve_${snake}(")
+    append_line(mut out, "    req: http.Request,")
+    append_line(mut out, "    options: connectrpc.ServerOptions = connectrpc.ServerOptions {},")
+    append_line(mut out, ") -> std.Option<http.Response> needs { ${name}, std.sys.Clock } {")
+    append_line(mut out, "    let .Some(route) = req.route_pattern() else { return .None }")
+    for m in methods {
+        append_line(mut out, "    if route.ends_with(\"/${m.procedure}\") {")
+        append_line(mut out, "        return .Some(connectrpc.serve_unary(req, options, { call, body => try answer_${snake}_${m.name}(mut call, body) }))")
+        append_line(mut out, "    }")
+    }
+    append_line(mut out, "    .None")
+    append_line(mut out, "}")
+    for m in methods {
+        append_line(mut out, "")
+        append_line(mut out, "priv fn answer_${snake}_${m.name}(mut call: connectrpc.ServerCall, body: [u8]) -> std.Vec<u8> needs { ${name} } fails { connectrpc.Error } {")
+        append_line(mut out, "    let request = connectrpc.decode_request(body, { bytes, limits => try ${m.input}.decode(bytes, limits) })?")
+        append_line(mut out, "    ${m.output}.encode(${name}.${escape_ident(m.name)}(mut call, request)?)")
+        append_line(mut out, "}")
+    }
+}
+
+priv fn emit_connect_client(mut out: str, svc: Service, methods: [ConnectMethod]) {
+    let client: str = "${svc.name}Client"
+    append_line(mut out, "")
+    append_line(mut out, "/// Calls `${svc.full_name}` at `base_url`, such as `https://api.example.com`.")
+    append_line(mut out, "pub struct ${client} { pub base_url: str }")
+    for m in methods {
+        append_line(mut out, "")
+        append_line(mut out, "pub fn ${client}.${escape_ident(m.name)}(")
+        append_line(mut out, "    client: ${client},")
+        append_line(mut out, "    request: ${m.input},")
+        append_line(mut out, "    options: connectrpc.CallOptions = connectrpc.CallOptions {},")
+        append_line(mut out, ") -> connectrpc.Reply<${m.output}> needs { http.Client } fails { connectrpc.CallFailure } {")
+        append_line(mut out, "    let reply = connectrpc.unary(client.base_url, \"${m.procedure}\", ${m.input}.encode(request), options)?")
+        append_line(mut out, "    connectrpc.decode_reply(move reply, { bytes, limits => try ${m.output}.decode(bytes, limits) })?")
+        append_line(mut out, "}")
+    }
+}
+
+priv fn generate_connect_content(schema: Schema, index: GrpcIndex, file: FileModel) -> str {
+    let out: str = ""
+    append_line(mut out, "// @generated by blood-proto v1 connect; source-sha256: ${file.source_sha256} — DO NOT EDIT")
+    append_line(mut out, "")
+    let namespace_name: str = if file.package.is_empty() { "connect" } else { "${escape_namespace(file.package)}.connect" }
+    append_line(mut out, "namespace ${namespace_name};")
+    for svc in file.services {
+        let methods: Vec<ConnectMethod> = []
+        for m in svc.methods {
+            if is_unary(m) { methods.push(connect_method(schema, index, svc, m)) }
+        }
+        append_line(mut out, "")
+        emit_connect_skipped(mut out, svc)
+        if methods.is_empty() {
+            append_line(mut out, "// `${svc.full_name}` has no methods to generate.")
+            continue
+        }
+        emit_connect_server(mut out, svc, methods)
+        emit_connect_client(mut out, svc, methods)
+    }
+    out
+}
+
+/// Adds a Connect sidecar for each source in `generated` that declares services.
+pub fn add_connect_sidecars(schema: Schema, mut generated: Vec<GeneratedFile>) {
+    let sources: Set<str> = Set.new<str>()
+    for g in generated { let _ = sources.insert_str_view(g.source_path) }
+    let index: GrpcIndex = build_grpc_index(schema)
+    for file in schema.files {
+        if file.services.is_empty() || !sources.contains_str(file.path) { continue }
+        generated.push(GeneratedFile {
+            source_path: file.path.clone(),
+            output_path: blood_connect_output_path(file.path),
+            content: generate_connect_content(schema, index, file),
+            source_sha256: file.source_sha256.clone(),
+        })
+    }
+}

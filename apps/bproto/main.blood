@@ -2,7 +2,7 @@
 /// from `.proto` files or a `FileDescriptorSet`, and check generated trees against their manifest.
 namespace bproto;
 
-priv const USAGE: str = "usage: bproto generate --out DIR [--proto-path DIR] [--grpc] [--prune] <files...>\n       bproto check --out DIR [--proto-path DIR] [--grpc] <files...>\n       bproto generate --out DIR [--grpc] [--prune] --descriptor-set FILE\n       bproto check --out DIR [--grpc] --descriptor-set FILE\n       bproto export --out DIR [--proto-path DIR] [--edition proto3|2024] [--descriptor-out FILE] [--check] (<files...> | --descriptor-set FILE)\n       bproto lock (--init|--update) [--lock FILE] [--proto-path DIR] [--grpc] [--edition proto3|2024] (<files...> | --descriptor-set FILE)\n       bproto check --against FILE [--rules WIRE_JSON|WIRE|PACKAGE|FILE] [--proto-path DIR] [--grpc] [--edition proto3|2024] (<files...> | --descriptor-set FILE)"
+priv const USAGE: str = "usage: bproto generate --out DIR [--proto-path DIR] [--grpc] [--connect] [--prune] <files...>\n       bproto check --out DIR [--proto-path DIR] [--grpc] [--connect] <files...>\n       bproto generate --out DIR [--grpc] [--connect] [--prune] --descriptor-set FILE\n       bproto check --out DIR [--grpc] [--connect] --descriptor-set FILE\n       bproto export --out DIR [--proto-path DIR] [--edition proto3|2024] [--descriptor-out FILE] [--check] (<files...> | --descriptor-set FILE)\n       bproto lock (--init|--update) [--lock FILE] [--proto-path DIR] [--grpc] [--edition proto3|2024] (<files...> | --descriptor-set FILE)\n       bproto check --against FILE [--rules WIRE_JSON|WIRE|PACKAGE|FILE] [--proto-path DIR] [--grpc] [--edition proto3|2024] (<files...> | --descriptor-set FILE)"
 
 @derive(Copy, Eq)
 priv enum Command { Generate, Check, Lock, Export }
@@ -18,6 +18,7 @@ priv struct Config {
     priv emit_options: proto.gen.EmitProtoOptions = proto.gen.EmitProtoOptions {}
     priv descriptor_set: Option<str> = .None
     priv grpc: bool = false
+    priv connect: bool = false
     priv descriptor_out: Option<str> = .None
     priv export_check: bool = false
     priv prune: bool = false
@@ -125,6 +126,7 @@ priv fn parse_args(args: Vec<str>) -> Config fails { OpError } {
     let emit_options: proto.gen.EmitProtoOptions = proto.gen.EmitProtoOptions {}
     let descriptor_set: Option<str> = .None
     let grpc: bool = false
+    let connect: bool = false
     let descriptor_out: Option<str> = .None
     let export_check: bool = false
     let prune: bool = false
@@ -168,6 +170,8 @@ priv fn parse_args(args: Vec<str>) -> Config fails { OpError } {
         } else if a == "--grpc" {
             grpc = true
             i += 1u64
+        } else if a == "--connect" {
+            connect = true; i += 1
         } else if a.starts_with("--") {
             fail usage("bproto: unknown option '${a}'")
         } else {
@@ -183,8 +187,8 @@ priv fn parse_args(args: Vec<str>) -> Config fails { OpError } {
             if lock_init == lock_update {
                 fail usage("bproto: lock requires exactly one of --init or --update")
             }
-            if out_dir.len > 0 || against is .Some(_) || has_rules || descriptor_out is .Some(_) || export_check || prune {
-                fail usage("bproto: lock does not accept --out, --against, --rules, --descriptor-out, --check, or --prune")
+            if out_dir.len > 0 || against is .Some(_) || has_rules || descriptor_out is .Some(_) || export_check || prune || connect {
+                fail usage("bproto: lock does not accept --out, --against, --rules, --descriptor-out, --check, --prune, or --connect")
             }
         },
         .Generate => {
@@ -198,7 +202,10 @@ priv fn parse_args(args: Vec<str>) -> Config fails { OpError } {
                 fail usage("bproto: check does not accept --init, --update, --lock, --descriptor-out, --check, or --prune")
             }
             match against {
-                .Some(_) => if out_dir.len > 0 { fail usage("bproto: check --against cannot be combined with --out") },
+                .Some(_) => {
+                    if out_dir.len > 0 { fail usage("bproto: check --against cannot be combined with --out") }
+                    if connect { fail usage("bproto: check --against cannot be combined with --connect") }
+                },
                 .None => {
                     if has_rules { fail usage("bproto: --rules requires --against FILE") }
                     if has_edition { fail usage("bproto: --edition requires --against FILE") }
@@ -207,8 +214,8 @@ priv fn parse_args(args: Vec<str>) -> Config fails { OpError } {
             }
         },
         .Export => {
-            if lock_init || lock_update || has_lock_flag || against is .Some(_) || has_rules || grpc || prune {
-                fail usage("bproto: export does not accept --init, --update, --lock, --against, --rules, --grpc, or --prune")
+            if lock_init || lock_update || has_lock_flag || against is .Some(_) || has_rules || grpc || connect || prune {
+                fail usage("bproto: export does not accept --init, --update, --lock, --against, --rules, --grpc, --connect, or --prune")
             }
             if out_dir.len == 0 { fail usage("bproto: --out DIR is required") }
         },
@@ -221,7 +228,7 @@ priv fn parse_args(args: Vec<str>) -> Config fails { OpError } {
             fail usage("bproto: provide at least one .proto file or --descriptor-set")
         },
     }
-    Config { command, proto_path, out_dir, lock_file, lock_init, against, rules, emit_options, descriptor_set, grpc, descriptor_out, export_check, prune, inputs }
+    Config { command, proto_path, out_dir, lock_file, lock_init, against, rules, emit_options, descriptor_set, grpc, connect, descriptor_out, export_check, prune, inputs }
 }
 
 priv fn safe_rel_path(path: str) -> bool {
@@ -600,7 +607,7 @@ priv fn output_path_safe(path: str) -> bool {
 }
 
 priv fn is_generated_name(name: str) -> bool {
-    name.ends_with(".pb.blood") || name.ends_with(".grpc.blood")
+    name.ends_with(".pb.blood") || name.ends_with(".grpc.blood") || name.ends_with(".connect.blood")
 }
 
 priv fn has_generated_parent(path: str) -> bool {
@@ -655,7 +662,7 @@ priv fn validate_generated(generated: Vec<proto.gen.GeneratedFile>) fails { OpEr
     for i in 0..generated.len() {
         let g = generated[i]
         if has_generated_parent(g.output_path) {
-            fail fail_msg("bproto: unsafe generated output path '${g.output_path}': parent directory cannot end with .pb.blood or .grpc.blood")
+            fail fail_msg("bproto: unsafe generated output path '${g.output_path}': parent directory cannot end with .pb.blood, .grpc.blood or .connect.blood")
         }
     }
 }

@@ -1,0 +1,31 @@
+/// What `bproto --connect`'s generated clients and servers share: decoding within the size limits.
+namespace connectrpc
+
+/// Decodes a request message that [[serve_unary]] has already checked the size of. Malformed bytes
+/// fail `InvalidArgument`.
+pub fn decode_request<T>(body: [u8], decode: |[u8], proto.Options| -> Result<T, proto.Error>) -> T fails { Error } {
+    match decode(body, decode_limits(body)) {
+        .Ok(message) => message,
+        .Err(e) => fail Error.new(.InvalidArgument, "malformed request message: ${std.text.show(e)}"),
+    }
+}
+
+/// `reply` with its message decoded. Malformed bytes fail `Internal`, and the metadata is kept.
+pub fn decode_reply<T>(
+    move reply: Reply<Vec<u8>>,
+    decode: |[u8], proto.Options| -> Result<T, proto.Error>,
+) -> Reply<T> fails { CallFailure } {
+    let Reply { message, headers, trailers } = move reply
+    match decode(message, decode_limits(message)) {
+        .Ok(decoded) => Reply { message: decoded, headers, trailers },
+        .Err(e) => {
+            let error = Error.new(.Internal, "malformed response message: ${std.text.show(e)}")
+            fail CallFailure { error, headers, trailers }
+        },
+    }
+}
+
+/// The transport has applied the caller's limit, so `proto`'s own 4 MiB default mustn't refuse more.
+priv fn decode_limits(bytes: [u8]) -> proto.Options {
+    proto.Options { max_message_bytes: bytes.len(), max_unknown_bytes: bytes.len() }
+}
