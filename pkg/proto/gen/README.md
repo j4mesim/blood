@@ -10,6 +10,8 @@ no file I/O: CLI handling, import loading from disk, and output writes live in
   enums, message structs with `write`/`encode`/`decode`/`merge_reader` calling
   [`pkg/proto`](../README.md), oneof enums, synthetic map-entry structs, and per-service
   method descriptors (`<SERVICE>_SERVICE`, `<Service>MethodDesc`, `<SERVICE>_METHODS`).
+  An enum value whose variant would be `Unknown`, such as `STAGE_UNKNOWN`, is named `UnknownValue`, as
+  `Unknown(i32)` holds the numbers the schema doesn't list.
 - **`<stem>.grpc.blood`** (`generate/grpc.blood`): optional typed gRPC sidecars for files declaring
   services (client, call/stream handles, server trait, and `grpc.ServerHandler` dispatcher calling
   [`pkg/grpc`](../../grpc/README.md)). Message-only files emit no sidecar.

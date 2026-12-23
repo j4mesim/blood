@@ -554,25 +554,20 @@ priv fn build_enum(mut b: Builder, file_idx: u64, package: str, parent_full: str
                 "duplicate enum value name '${rv.name}'", file_idx, prev, "earlier value here")
         }
         let vname: str = enum_variant_name(raw.name, rv.name)
-        if vname == "Unknown" {
-            add_diag(mut b, .BloodNameCollision, file_idx, rv.span,
-                "enum variant '${vname}' collides with the generated Unknown(i32) variant", .None)
+        let prev_var: Option<Span> = if use_map {
+            match seen_variants.lookup_str(vname) {
+                .Some(k) => .Some(raw.values[k].span),
+                .None => { let _ = seen_variants.insert(vname.clone(), i); .None },
+            }
         } else {
-            let prev_var: Option<Span> = if use_map {
-                match seen_variants.lookup_str(vname) {
-                    .Some(k) => .Some(raw.values[k].span),
-                    .None => { let _ = seen_variants.insert(vname.clone(), i); .None },
-                }
-            } else {
-                let hit = seen_name_span(variants, vname)
-                if hit is .None { variants.push(SeenName { name: vname.clone(), span: rv.span }) }
-                hit
-            }
-            if prev_var is .Some(prev) {
-                add_related_diag(mut b, .BloodNameCollision, file_idx, rv.span,
-                    "enum value '${rv.name}' maps to Blood variant '${vname}', which is already used",
-                    file_idx, prev, "earlier variant here")
-            }
+            let hit = seen_name_span(variants, vname)
+            if hit is .None { variants.push(SeenName { name: vname.clone(), span: rv.span }) }
+            hit
+        }
+        if prev_var is .Some(prev) {
+            add_related_diag(mut b, .BloodNameCollision, file_idx, rv.span,
+                "enum value '${rv.name}' maps to Blood variant '${vname}', which is already used",
+                file_idx, prev, "earlier variant here")
         }
         values.push(EnumValue { name: rv.name.clone(), blood_name: vname, number: rv.number.to_i32(), span: rv.span })
     }
