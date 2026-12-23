@@ -1,0 +1,409 @@
+/// Wire bytes to JSON. Fields come out in schema order, whatever order they arrived in.
+namespace proto.json;
+
+/// The JSON of the `message`th message, given as wire bytes. Implicit fields at their default and
+/// fields the schema doesn't know are left out.
+pub fn to_json(schema: Schema, message: u32, data: [u8]) -> str fails { Error } {
+    try { write_whole(schema, message, data)? } catch {
+        Error { path, reason } => fail Error { path, reason },
+        proto.Error { fault, .. } => fail Error { reason: "malformed Protobuf: ${std.text.show(fault)}" },
+    }
+}
+
+priv fn write_whole(s: Schema, message: u32, data: [u8]) -> str fails { Error, proto.Error } {
+    let w = std.json.Writer.with_capacity(data.len() * 2 + 2)
+    write_message(s, message, data, mut w, 0)?
+    w.finish()
+}
+
+/// One occurrence of a known field.
+@derive(Copy)
+priv struct Slot { row: u64, turn: u64, at: proto.Field }
+
+priv fn open(data: [u8]) -> proto.Reader fails { proto.Error } {
+    proto.Reader.new(data, proto.Options { max_message_bytes: data.len(), max_fields: data.len() })?
+}
+
+priv fn next(mut r: proto.Reader, data: [u8]) -> Option<proto.Field> fails { proto.Error } {
+    r.next(data)?
+}
+
+/// The payload of the last length-delimited `f`.
+priv fn payload(r: proto.Reader, data: [u8], f: proto.Field) -> [u8] from { data } fails { proto.Error } {
+    r.expect_wire(f, .LengthDelimited)?
+    f.payload(data)
+}
+
+priv fn write_message(s: Schema, message: u32, data: [u8], mut w: std.json.Writer, depth: u64) fails { Error, proto.Error } {
+    if depth > MAX_DEPTH { fail wrong("nested too deeply") }
+    match form_of(s, message) {
+        .Fields => {
+            w.begin_object()
+            write_fields(s, message, data, mut w, depth)?
+            w.end_object()
+        },
+        .Any => write_any(s, data, mut w, depth)?,
+        .Struct => write_struct(data, mut w, depth)?,
+        .Value => write_value(data, mut w, depth)?,
+        .ListValue => write_list(data, mut w, depth)?,
+        .Wrapper => write_wrapper(s, s.fields[s.messages[message.to_u64()].first.to_u64()].kind, data, mut w)?,
+        .Timestamp => {
+            let (seconds, nanos) = seconds_and_nanos(data)?
+            w.str(format_timestamp(seconds, nanos)?)
+        },
+        .Duration => {
+            let (seconds, nanos) = seconds_and_nanos(data)?
+            w.str(format_duration(seconds, nanos)?)
+        },
+        .FieldMask => {
+            let out: str = ""
+            let r = open(data)?
+            while next(mut r, data)? is .Some(f) {
+                if f.number() != 1 { continue }
+                if !out.is_empty() { out.push(",") }
+                out.push(camel_path(r.string(data, f)?)?)
+            }
+            w.str(out)
+        },
+    }
+}
+
+/// The members of a message's object, without its braces.
+priv fn write_fields(s: Schema, message: u32, data: [u8], mut w: std.json.Writer, depth: u64) fails { Error, proto.Error } {
+    let first = s.messages[message.to_u64()].first.to_u64()
+    let count = s.messages[message.to_u64()].count.to_u64()
+    let slots: Vec<Slot> = []
+    // For each oneof, the member set last and how often the member has changed. Only what arrived since
+    // the last change counts.
+    let members: Vec<(u64, u64)> = []
+    let r = open(data)?
+    let hint = first
+    while next(mut r, data)? is .Some(at) {
+        let .Some(row) = row_of(s, first, count, hint, at.number()) else { continue }
+        hint = row
+        let turn: u64 = 0
+        if s.fields[row].label is .Oneof(n) {
+            while members.len() <= n.to_u64() { members.push((row, 0)) }
+            let (member, changes) = members[n.to_u64()]
+            turn = if member == row { changes } else { changes + 1 }
+            members[n.to_u64()] = (row, turn)
+        }
+        slots.push(Slot { row, turn, at })
+    }
+    slots.sort_by(|a: Slot, b: Slot| -> std.Ordering { if a.row < b.row { .Less } else if a.row > b.row { .Greater } else { .Equal } })
+    let from: u64 = 0
+    while from < slots.len() {
+        let row = slots[from].row
+        let to = from + 1
+        while to < slots.len() && slots[to].row == row { to += 1 }
+        let f = s.fields[row]
+        let start = from
+        let set = true
+        if f.label is .Oneof(n) {
+            let (member, turn) = members[n.to_u64()]
+            set = member == row
+            while start < to && slots[start].turn != turn { start += 1 }
+        }
+        if set {
+            try { write_field(s, f, data, r, slots.view_of()[start..to], mut w, depth)? } catch {
+                Error { path, reason } => fail within(json_name(f), path, reason),
+                _ => ?,
+            }
+        }
+        from = to
+    }
+}
+
+/// The row of field `number`, looking first at `hint` and the row after it.
+priv fn row_of(s: Schema, first: u64, count: u64, hint: u64, number: u32) -> Option<u64> {
+    for i in hint..first + count {
+        if s.fields[i].number == number { return .Some(i) }
+    }
+    for i in first..hint {
+        if s.fields[i].number == number { return .Some(i) }
+    }
+    .None
+}
+
+/// Writes a field from its occurrences, of which there is at least one.
+priv fn write_field(s: Schema, f: Field, data: [u8], r: proto.Reader, slots: [Slot], mut w: std.json.Writer, depth: u64) fails { Error, proto.Error } {
+    match f.label {
+        .Repeated => {
+            if holds_nothing(f.kind, data, slots) { return }
+            w.key(json_name(f))
+            w.begin_array()
+            for slot in slots { write_elements(s, f.kind, data, r, slot.at, mut w, depth)? }
+            w.end_array()
+        },
+        .Map(key) => {
+            w.key(json_name(f))
+            w.begin_object()
+            write_map(s, f.kind, key, data, r, slots, mut w, depth)?
+            w.end_object()
+        },
+        .Implicit | .Explicit | .Oneof(_) => {
+            let last = slots[slots.len() - 1].at
+            if f.label is .Implicit && holds_default(f.kind, data, r, last)? { return }
+            w.key(json_name(f))
+            if f.kind is .Message(m) && slots.len() > 1 {
+                // A message sent in parts means their fields taken together.
+                let whole: Vec<u8> = []
+                for slot in slots { whole.push_bytes(payload(r, data, slot.at)?) }
+                write_message(s, m, whole, mut w, depth + 1)?
+                return
+            }
+            write_one(s, f.kind, data, r, last, mut w, depth)?
+        },
+    }
+}
+
+/// Whether every occurrence of a repeated field is packed and empty.
+priv fn holds_nothing(kind: Kind, data: [u8], slots: [Slot]) -> bool {
+    if width_of(kind) is .None { return false }
+    for slot in slots {
+        if slot.at.wire() != .LengthDelimited || slot.at.payload(data).len() > 0 { return false }
+    }
+    true
+}
+
+priv fn holds_default(kind: Kind, data: [u8], r: proto.Reader, at: proto.Field) -> bool fails { proto.Error } {
+    match width_of(kind) {
+        .Some(width) => is_default(kind, raw_of(width, data, r, at)?),
+        .None => !(kind is .Message(_)) && payload(r, data, at)?.len() == 0,
+    }
+}
+
+priv fn raw_of(width: Width, data: [u8], r: proto.Reader, at: proto.Field) -> u64 fails { proto.Error } {
+    match width {
+        .Varint => r.uint64(data, at)?,
+        .Four => r.fixed32(data, at)?.to_u64(),
+        .Eight => r.fixed64(data, at)?,
+    }
+}
+
+/// Writes one value.
+priv fn write_one(s: Schema, kind: Kind, data: [u8], r: proto.Reader, at: proto.Field, mut w: std.json.Writer, depth: u64) fails { Error, proto.Error } {
+    match kind {
+        .String => w.str(r.string(data, at)?),
+        .Bytes => w.str(std.enc.base64_str(payload(r, data, at)?, .Standard)),
+        .Message(m) => write_message(s, m, payload(r, data, at)?, mut w, depth + 1)?,
+        _ => {
+            if width_of(kind) is .Some(width) { put_raw(s, kind, raw_of(width, data, r, at)?, mut w) }
+        },
+    }
+}
+
+/// Writes one occurrence of a repeated field, which holds several values when it's packed.
+priv fn write_elements(s: Schema, kind: Kind, data: [u8], r: proto.Reader, at: proto.Field, mut w: std.json.Writer, depth: u64) fails { Error, proto.Error } {
+    let width = width_of(kind)
+    let .Some(size) = width else {
+        write_one(s, kind, data, r, at, mut w, depth)?
+        return
+    }
+    if at.wire() != .LengthDelimited {
+        write_one(s, kind, data, r, at, mut w, depth)?
+        return
+    }
+    let packed = at.payload(data)
+    let i: u64 = 0
+    while i < packed.len() { put_raw(s, kind, next_packed(size, packed, mut i)?, mut w) }
+}
+
+priv fn next_packed(width: Width, packed: [u8], mut i: u64) -> u64 fails { Error } {
+    let raw: u64 = 0
+    if width == .Varint {
+        for n in 0u64..10 {
+            if i >= packed.len() { break }
+            let b = packed[i].to_u64()
+            i += 1
+            if n == 9 && b > 1 { break }
+            raw |= (b & 0x7f) << (n * 7)
+            if b < 0x80 { return raw }
+        }
+        fail wrong("malformed Protobuf: bad varint in a packed field")
+    }
+    let count: u64 = if width == .Four { 4 } else { 8 }
+    if packed.len() - i < count { fail wrong("malformed Protobuf: a packed field is cut short") }
+    for n in 0..count { raw |= packed[i + n].to_u64() << (n * 8) }
+    i += count
+    raw
+}
+
+/// Writes a map's members. A key sent twice has the value sent last.
+priv fn write_map(s: Schema, kind: Kind, key_kind: Kind, data: [u8], r: proto.Reader, slots: [Slot], mut w: std.json.Writer, depth: u64) fails { Error, proto.Error } {
+    let keys: Vec<str> = []
+    let last: std.Map<str, u64> = std.Map.new<str, u64>()
+    for i in 0..slots.len() {
+        let key = entry_key(s, key_kind, payload(r, data, slots[i].at)?)?
+        let _ = last.insert(key.clone(), i)
+        keys.push(key)
+    }
+    for i in 0..slots.len() {
+        if last.lookup_str(keys[i]) != .Some(i) { continue }
+        w.key(keys[i])
+        try { write_entry_value(s, kind, payload(r, data, slots[i].at)?, mut w, depth)? } catch {
+            Error { path, reason } => fail within("\"${keys[i]}\"", path, reason),
+            _ => ?,
+        }
+    }
+}
+
+/// An entry's key as a JSON object's key. An absent one is the default.
+priv fn entry_key(s: Schema, kind: Kind, entry: [u8]) -> str fails { proto.Error } {
+    let r = open(entry)?
+    let text: str = ""
+    let raw: u64 = 0
+    while next(mut r, entry)? is .Some(f) {
+        if f.number() != 1 { continue }
+        match width_of(kind) {
+            .Some(width) => raw = raw_of(width, entry, r, f)?,
+            .None => text = r.string(entry, f)?,
+        }
+    }
+    if kind == .String { return text }
+    let out = std.json.Writer.new()
+    put_raw(s, kind, raw, mut out)
+    // 64-bit integers come out quoted, and the rest bare.
+    let shown = out.finish()
+    if shown.starts_with("\"") { shown[1..shown.len() - 1].clone() } else { shown }
+}
+
+priv fn write_entry_value(s: Schema, kind: Kind, entry: [u8], mut w: std.json.Writer, depth: u64) fails { Error, proto.Error } {
+    if kind is .Message(m) {
+        let whole: Vec<u8> = []
+        let r = open(entry)?
+        while next(mut r, entry)? is .Some(f) {
+            if f.number() == 2 { whole.push_bytes(payload(r, entry, f)?) }
+        }
+        write_message(s, m, whole, mut w, depth + 1)?
+        return
+    }
+    write_last(s, kind, 2, entry, mut w)?
+}
+
+priv fn write_wrapper(s: Schema, kind: Kind, data: [u8], mut w: std.json.Writer) fails { Error, proto.Error } {
+    write_last(s, kind, 1, data, mut w)?
+}
+
+/// Writes the last value of field `number`, or the default when there is none.
+priv fn write_last(s: Schema, kind: Kind, number: u32, data: [u8], mut w: std.json.Writer) fails { Error, proto.Error } {
+    let r = open(data)?
+    let last: Option<proto.Field> = .None
+    while next(mut r, data)? is .Some(f) {
+        if f.number() == number { last = .Some(f) }
+    }
+    match last {
+        .Some(f) => write_one(s, kind, data, r, f, mut w, 0)?,
+        .None => if width_of(kind) is .Some(_) { put_raw(s, kind, 0, mut w) } else { w.str("") },
+    }
+}
+
+priv fn write_any(s: Schema, data: [u8], mut w: std.json.Writer, depth: u64) fails { Error, proto.Error } {
+    let url: str = ""
+    let value: Vec<u8> = []
+    let r = open(data)?
+    while next(mut r, data)? is .Some(f) {
+        match f.number() {
+            1 => url = r.string(data, f)?,
+            2 => value = r.bytes(data, f)?,
+            _ => (),
+        }
+    }
+    w.begin_object()
+    if !url.is_empty() || !value.is_empty() {
+        let message = resolve(s, url)?
+        w.field_str("@type", url)
+        if form_of(s, message) == .Fields {
+            if depth >= MAX_DEPTH { fail wrong("nested too deeply") }
+            write_fields(s, message, value, mut w, depth + 1)?
+        } else {
+            w.key("value")
+            write_message(s, message, value, mut w, depth + 1)?
+        }
+    }
+    w.end_object()
+}
+
+priv fn write_struct(data: [u8], mut w: std.json.Writer, depth: u64) fails { Error, proto.Error } {
+    if depth > MAX_DEPTH { fail wrong("nested too deeply") }
+    // A struct is a map from strings to values.
+    let entries: Vec<(str, Vec<u8>)> = []
+    let last: std.Map<str, u64> = std.Map.new<str, u64>()
+    let r = open(data)?
+    while next(mut r, data)? is .Some(f) {
+        if f.number() != 1 { continue }
+        let entry = payload(r, data, f)?
+        let key: str = ""
+        let value: Vec<u8> = []
+        let e = open(entry)?
+        while next(mut e, entry)? is .Some(part) {
+            match part.number() {
+                1 => key = e.string(entry, part)?,
+                2 => value.push_bytes(payload(e, entry, part)?),
+                _ => (),
+            }
+        }
+        let _ = last.insert(key.clone(), entries.len())
+        entries.push((key, value))
+    }
+    w.begin_object()
+    for i in 0..entries.len() {
+        if last.lookup_str(entries[i].0) != .Some(i) { continue }
+        w.key(entries[i].0)
+        write_value(entries[i].1, mut w, depth + 1)?
+    }
+    w.end_object()
+}
+
+priv fn write_list(data: [u8], mut w: std.json.Writer, depth: u64) fails { Error, proto.Error } {
+    if depth > MAX_DEPTH { fail wrong("nested too deeply") }
+    w.begin_array()
+    let r = open(data)?
+    while next(mut r, data)? is .Some(f) {
+        if f.number() == 1 { write_value(payload(r, data, f)?, mut w, depth + 1)? }
+    }
+    w.end_array()
+}
+
+priv fn write_value(data: [u8], mut w: std.json.Writer, depth: u64) fails { Error, proto.Error } {
+    let r = open(data)?
+    let last: Option<proto.Field> = .None
+    // A struct or list sent in parts is all of them, up to where another member took its place.
+    let whole: Vec<u8> = []
+    while next(mut r, data)? is .Some(f) {
+        if f.number() < 1 || f.number() > 6 { continue }
+        if last is .Some(before) && before.number() != f.number() { whole.clear() }
+        if f.number() >= 5 { whole.push_bytes(payload(r, data, f)?) }
+        last = .Some(f)
+    }
+    let .Some(f) = last else { fail wrong("a Value that holds nothing") }
+    match f.number() {
+        1 => {
+            let _ = r.enum_i32(data, f)?
+            w.null()
+        },
+        2 => {
+            let v = r.double(data, f)?
+            if !v.is_finite() { fail wrong("a Value can't hold ${non_finite(v)}") }
+            w.f64(v)
+        },
+        3 => w.str(r.string(data, f)?),
+        4 => w.bool(r.bool(data, f)?),
+        5 => write_struct(whole, mut w, depth + 1)?,
+        _ => write_list(whole, mut w, depth + 1)?,
+    }
+}
+
+priv fn seconds_and_nanos(data: [u8]) -> (i64, i32) fails { proto.Error } {
+    let seconds: i64 = 0
+    let nanos: i32 = 0
+    let r = open(data)?
+    while next(mut r, data)? is .Some(f) {
+        match f.number() {
+            1 => seconds = r.int64(data, f)?,
+            2 => nanos = r.int32(data, f)?,
+            _ => (),
+        }
+    }
+    (seconds, nanos)
+}

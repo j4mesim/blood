@@ -2,6 +2,44 @@
 
 namespace ledger.v1.connect;
 
+// What JSON messages need: the fields of every message this file declares or imports.
+
+priv const LEDGER_JSON_MESSAGES: [proto.json.Message; 6] = [
+    proto.json.Message { name: "ledger.v1.Entry", first: 0, count: 5 },
+    proto.json.Message { name: "ledger.v1.Page", first: 5, count: 3 },
+    proto.json.Message { name: "ledger.v1.Chain", first: 8, count: 1 },
+    proto.json.Message { name: "ledger.v1.Holder", first: 9, count: 1 },
+    proto.json.Message { name: "ledger.v1.Vec", first: 10, count: 1 },
+    proto.json.Message { name: "ledger.v1.Box", first: 11, count: 1 },
+]
+
+priv const LEDGER_JSON_FIELDS: [proto.json.Field; 12] = [
+    proto.json.Field { number: 1, name: "id", kind: .Uint64 },
+    proto.json.Field { number: 2, name: "label", kind: .String },
+    proto.json.Field { number: 3, name: "kind", kind: .Enum(0) },
+    proto.json.Field { number: 4, name: "memo", label: .Oneof(0), kind: .String },
+    proto.json.Field { number: 5, name: "parent", label: .Oneof(0), kind: .Message(0) },
+    proto.json.Field { number: 1, name: "entries", label: .Repeated, kind: .Message(0) },
+    proto.json.Field { number: 2, name: "by_label", json: "byLabel", label: .Map(.String), kind: .Message(0) },
+    proto.json.Field { number: 3, name: "cursor", label: .Explicit, kind: .Message(0) },
+    proto.json.Field { number: 1, name: "next", label: .Explicit, kind: .Message(2) },
+    proto.json.Field { number: 1, name: "chain", label: .Explicit, kind: .Message(2) },
+    proto.json.Field { number: 1, name: "name", kind: .String },
+    proto.json.Field { number: 1, name: "vec", label: .Explicit, kind: .Message(4) },
+]
+
+priv const LEDGER_JSON_ENUMS: [proto.json.Enum; 1] = [
+    proto.json.Enum { name: "ledger.v1.Kind", first: 0, count: 5 },
+]
+
+priv const LEDGER_JSON_VALUES: [proto.json.EnumValue; 5] = [
+    proto.json.EnumValue { name: "KIND_UNSPECIFIED", number: 0 },
+    proto.json.EnumValue { name: "KIND_DEPOSIT", number: 1 },
+    proto.json.EnumValue { name: "KIND_WITHDRAW", number: -1 },
+    proto.json.EnumValue { name: "KIND_MIN", number: -2147483648 },
+    proto.json.EnumValue { name: "KIND_1", number: 2 },
+]
+
 // Not generated: `Append` streams, which connectrpc doesn't support yet.
 // Not generated: `Export` streams, which connectrpc doesn't support yet.
 
@@ -25,7 +63,8 @@ pub fn serve_ledger(
 ) -> std.Option<http.Response> needs { Ledger, std.sys.Clock } {
     let .Some(route) = req.route_pattern() else { return .None }
     if route.ends_with("/ledger.v1.Ledger/Ping") {
-        return .Some(connectrpc.serve_unary(req, options, { call, body => try answer_ledger_ping(mut call, body) }))
+        let messages = connectrpc.Messages { schema: proto.json.Schema { messages: LEDGER_JSON_MESSAGES, fields: LEDGER_JSON_FIELDS, enums: LEDGER_JSON_ENUMS, values: LEDGER_JSON_VALUES }, input: 0, output: 0 }
+        return .Some(connectrpc.serve_method(req, options, messages, { call, body => try answer_ledger_ping(mut call, body) }))
     }
     .None
 }
@@ -43,7 +82,8 @@ pub fn LedgerClient.ping(
     request: ledger.v1.Entry,
     options: connectrpc.CallOptions = connectrpc.CallOptions {},
 ) -> connectrpc.Reply<ledger.v1.Entry> needs { http.Client } fails { connectrpc.CallFailure } {
-    let reply = connectrpc.unary(client.base_url, "ledger.v1.Ledger/Ping", ledger.v1.Entry.encode(request), options)?
+    let messages = connectrpc.Messages { schema: proto.json.Schema { messages: LEDGER_JSON_MESSAGES, fields: LEDGER_JSON_FIELDS, enums: LEDGER_JSON_ENUMS, values: LEDGER_JSON_VALUES }, input: 0, output: 0 }
+    let reply = connectrpc.call_method(client.base_url, "ledger.v1.Ledger/Ping", messages, ledger.v1.Entry.encode(request), options)?
     connectrpc.decode_reply(move reply, { bytes, limits => try ledger.v1.Entry.decode(bytes, limits) })?
 }
 

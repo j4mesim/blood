@@ -30,7 +30,8 @@ pub fn ServerCall.check_deadline(call: ServerCall) needs { std.sys.Clock } fails
     }
 }
 
-/// Answers `req`, a POST to a procedure's path, with what `handler` returns for its message bytes.
+/// Answers `req`, a POST to a procedure's path, with what `handler` returns for its message bytes,
+/// which are binary Protobuf. The servers `bproto --connect` generates take JSON as well.
 /// A failure becomes a Connect error. `handler` doesn't run when the request breaks the protocol, is
 /// too large, or arrives with no time left.
 pub fn serve_unary(
@@ -38,10 +39,20 @@ pub fn serve_unary(
     options: ServerOptions,
     handler: |mut ServerCall, [u8]| -> Result<Vec<u8>, Error>,
 ) -> http.Response needs { std.sys.Clock } {
+    serve(req, options, .Proto, CONTENT_TYPE_PROTO, { mut call, body => handler(mut call, body) })
+}
+
+/// [[serve_unary]] for messages in `codec`. `accepted` tells a client that sent another what to send.
+priv fn serve(
+    req: http.Request,
+    options: ServerOptions,
+    codec: Codec,
+    accepted: str,
+    handler: |mut ServerCall, [u8]| -> Result<Vec<u8>, Error>,
+) -> http.Response needs { std.sys.Clock } {
     if req.method() != .Post { return http.Response.wrong_method("POST") }
-    let content_type = req.header("content-type") ?? ""
-    if !is_media_type(content_type, CONTENT_TYPE_PROTO) {
-        return http.Response.empty(415).with_header("Accept-Post", CONTENT_TYPE_PROTO)
+    if !is_codec(req.header("content-type") ?? "", codec) {
+        return http.Response.empty(415).with_header("Accept-Post", accepted)
     }
     let call = ServerCall { request_headers: request_headers(req) }
     let result: Result<Vec<u8>, Error> = try {
@@ -51,7 +62,7 @@ pub fn serve_unary(
         move answer
     } catch { e => .Err(e) }
     let response = match move result {
-        .Ok(message) => http.Response.bytes(200, move message).with_content_type(CONTENT_TYPE_PROTO),
+        .Ok(message) => http.Response.bytes(200, move message).with_content_type(codec.content_type()),
         .Err(e) => error_response(e),
     }
     with_metadata(move response, call)

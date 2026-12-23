@@ -31,8 +31,8 @@ priv layer Both: http.App needs { ledger.v1.connect.Ledger, transport.v1.connect
 }
 
 /// What `Both` answers to `body`, as the response a client would get.
-priv fn answer(path: str, body: [u8]) -> http.ClientStubConfig needs { http.App } fails { http.InvalidHeader } {
-    let res = http.call(.Post, path, "content-type: application/proto\r\n", std.text.from_utf8_lossy(body))
+priv fn answer(path: str, body: [u8], codec: connectrpc.Codec = .Proto) -> http.ClientStubConfig needs { http.App } fails { http.InvalidHeader } {
+    let res = http.call(.Post, path, "content-type: ${codec.content_type()}\r\n", std.text.from_utf8_lossy(body))
     let headers = http.ClientHeaders.new()
     headers.append("content-type", res.content_type)?
     if res.header("trailer-x-cost") is .Some(cost) { headers.append("trailer-x-cost", cost)? }
@@ -55,6 +55,29 @@ test "a generated client and server understand each other" {
             assert requests[0].url == "https://a.test/ledger.v1.Ledger/Ping"
             match requests[0].body {
                 .Bytes { data } => assert data == sent,
+                _ => assert false,
+            }
+        }
+    }
+}
+
+test "a generated client and server speak JSON when asked" {
+    provide { std.sys.Clock.Test, Bank, Tagger, Both } {
+        let json = "{\"id\":\"7\",\"label\":\"hi\"}"
+        let res = http.call(.Post, "/ledger.v1.Ledger/Ping", "content-type: application/json; charset=UTF-8\r\n", json)
+        assert res.status == 200
+        assert res.content_type == "application/json"
+        assert res.body.as_bytes() == b"{\"id\":\"8\",\"label\":\"pong hi\"}"
+        provide { http.Client.Stub(answer("/ledger.v1.Ledger/Ping", json, .Json)?) } {
+            let client = ledger.v1.connect.LedgerClient { base_url: "https://a.test" }
+            let reply = client.ping(ledger.v1.Entry { id: 7, label: "hi" }, connectrpc.CallOptions { codec: .Json })?
+            assert reply.message.id == 8
+            assert reply.message.label == "pong hi"
+            assert reply.trailers.get("x-cost") == .Some("1")
+            let requests = http.ClientStubCtrl.requests()
+            assert requests[0].headers.get("content-type") == .Some("application/json")
+            match requests[0].body {
+                .Bytes { data } => assert data == b"{\"id\":\"7\",\"label\":\"hi\"}",
                 _ => assert false,
             }
         }

@@ -1,7 +1,7 @@
 features:
   versions: [HTTP_VERSION_1]
   protocols: [PROTOCOL_CONNECT]
-  codecs: [CODEC_PROTO]
+  codecs: [CODEC_PROTO, CODEC_JSON]
   compressions: [COMPRESSION_IDENTITY]
   stream_types: [STREAM_TYPE_UNARY]
   supports_h2c: false

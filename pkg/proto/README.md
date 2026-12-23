@@ -154,6 +154,16 @@ Open enums emit `Unknown(i32)` and an explicit `impl std.Default` (Blood does no
 occurrences merge; map entries are child readers with key 1/value 2 defaults. The hand-written
 codecs in `codec_tests.blood` exercise this pattern against exact wire vectors.
 
+## JSON
+
+`proto.json` converts messages between wire bytes and [Protobuf's JSON format](https://protobuf.dev/programming-guides/json/). It
+reads the message's shape from constant tables (`proto.json.Schema`), which `bproto --connect` writes.
+
+- `from_json(schema, message, text)` returns wire bytes; `to_json(schema, message, data)` returns text.
+- The well-known types have their special forms. An `Any` can hold any message in the same tables.
+- Fields and enum names that the tables don't have are ignored, and unknown wire fields aren't written.
+- Messages nest at most 100 deep in either direction. Failures are `proto.json.Error { path, reason }`.
+
 ## Tests
 
 ```sh

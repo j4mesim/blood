@@ -1,0 +1,119 @@
+/// ProtoJSON, Protobuf's standard JSON form: converts one message between it and wire bytes, reading
+/// field names and types from a table that `proto.gen` writes. The typed codecs stay binary only.
+namespace proto.json;
+
+/// What converting needs to know about a set of messages. Rows refer to each other by index.
+@derive(Copy)
+pub struct Schema {
+    pub messages: [Message],
+    pub fields: [Field],
+    pub enums: [Enum],
+    pub values: [EnumValue],
+}
+
+/// `count` rows of `Schema.fields` from `first`.
+pub struct Message { pub name: str, pub form: Form = .Fields, pub first: u32, pub count: u32 }
+
+pub struct Field {
+    pub number: proto.FieldNumber,
+    pub name: str,
+    /// The JSON name, or empty when it is `name`.
+    pub json: str = "",
+    pub label: Label = .Implicit,
+    pub kind: Kind,
+}
+
+/// `count` rows of `Schema.values` from `first`.
+pub struct Enum { pub name: str, pub first: u32, pub count: u32 }
+
+pub struct EnumValue { pub name: str, pub number: i32 }
+
+/// How a message is written: as an object of its fields, or as one of the well-known types' own forms.
+@derive(Copy, Eq)
+pub enum Form { Fields, Any, Timestamp, Duration, FieldMask, Struct, Value, ListValue, Wrapper }
+
+/// How often a field may occur, and whether its default is written.
+@derive(Copy, Eq)
+pub enum Label {
+    /// Left out when it holds its default.
+    Implicit,
+    /// Written whenever it is set.
+    Explicit,
+    Repeated,
+    /// A member of the message's `n`th oneof. `n` is below the message's field count.
+    Oneof(u32),
+    /// A map from this kind of key to the field's kind.
+    Map(Kind),
+}
+
+@derive(Copy, Eq)
+pub enum Kind {
+    Double, Float, Int32, Int64, Uint32, Uint64, Sint32, Sint64, Fixed32, Fixed64, Sfixed32, Sfixed64,
+    Bool, String, Bytes,
+    /// A row of `Schema.enums`.
+    Enum(u32),
+    /// A row of `Schema.messages`.
+    Message(u32),
+}
+
+/// Why a message couldn't be converted.
+@derive(Eq, Show)
+pub struct Error {
+    /// The field at fault, such as `owner.pet_ids`, or empty when it isn't in one.
+    pub path: str = "",
+    pub reason: str,
+}
+
+/// The path and the reason, for showing to whoever sent the message.
+pub fn Error.message(e: Error) -> str {
+    if e.path.is_empty() { e.reason.clone() } else { "${e.path}: ${e.reason}" }
+}
+
+/// The deepest message nesting converted, as in [[proto.Options]].
+priv const MAX_DEPTH: u64 = 100
+
+@cold
+priv fn wrong(message: str) -> Error { Error { reason: message.clone() } }
+
+/// A failure inside the field `name`.
+@cold
+priv fn within(name: str, path: str, reason: str) -> Error {
+    Error { path: if path.is_empty() { name.clone() } else { "${name}.${path}" }, reason: reason.clone() }
+}
+
+priv fn json_name(f: Field) -> str { if f.json.is_empty() { f.name.clone() } else { f.json.clone() } }
+
+priv fn form_of(s: Schema, message: u32) -> Form { s.messages[message.to_u64()].form }
+
+/// The message an `Any`'s type URL names. Only what follows the last slash counts.
+priv fn resolve(s: Schema, url: str) -> u32 fails { Error } {
+    let from: u64 = 0
+    for i in 0..url.len() { if url.byte(i) == '/' { from = i + 1 } }
+    for i in 0..s.messages.len() {
+        if from > 0 && s.messages[i].name == url[from..url.len()] { return i.to_u32() }
+    }
+    fail Error { reason: "@type names a message this schema doesn't have, \"${url}\"" }
+}
+
+/// Whether JSON `null` is a value of this kind, rather than an absent field.
+priv fn holds_null(s: Schema, kind: Kind) -> bool {
+    match kind {
+        .Message(m) => form_of(s, m) == .Value,
+        .Enum(e) => s.enums[e.to_u64()].name == "google.protobuf.NullValue",
+        _ => false,
+    }
+}
+
+/// How a number, bool or enum travels: every one of them fits a `u64`, its "raw" value here.
+@derive(Copy, Eq)
+priv enum Width { Varint, Four, Eight }
+
+/// `None` for strings, bytes and messages.
+priv fn width_of(k: Kind) -> Option<Width> {
+    match k {
+        .Int32 | .Int64 | .Uint32 | .Uint64 | .Sint32 | .Sint64 | .Bool | .Enum(_) => .Some(.Varint),
+        .Float | .Fixed32 | .Sfixed32 => .Some(.Four),
+        .Double | .Fixed64 | .Sfixed64 => .Some(.Eight),
+        .String | .Bytes | .Message(_) => .None,
+    }
+}

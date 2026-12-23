@@ -1,4 +1,4 @@
-/// Runs `blood test pkg/connectrpc/` once for each bug in [[MUTANTS]].
+/// Runs the tests of `connectrpc` and `proto.json` once for each bug in [[MUTANTS]] and [[JSON_MUTANTS]].
 namespace connectrpc.mutants
 
 @derive(Copy)
@@ -26,21 +26,27 @@ priv fn run() -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails {
         std.sys.Stdio.eprintln("connectrpc.mutants: the tests must pass before any bug is added")
         return 2
     }
+    let caught = count_caught(MUTANTS)? + count_caught(JSON_MUTANTS)?
+    let all = MUTANTS.len + JSON_MUTANTS.len
+    std.sys.Stdio.write_out("${caught} of ${all} bugs caught\n")?
+    if caught == all { 0 } else { 1 }
+}
+
+priv fn count_caught(mutants: [Mutant]) -> u64 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let caught: u64 = 0
-    for m in MUTANTS {
+    for m in mutants {
         let label = match try_mutant(m)? {
             .Caught => { caught += 1; "caught " },
             .Missed => "MISSED ",
             .Invalid => "INVALID",
         }
-        std.sys.Stdio.write_out("${label} ${m.file}: ${m.bug}\n")?
+        std.sys.Stdio.write_out("${label} ${m.dir}/${m.file}: ${m.bug}\n")?
     }
-    std.sys.Stdio.write_out("${caught} of ${MUTANTS.len} bugs caught\n")?
-    if caught == MUTANTS.len { 0 } else { 1 }
+    caught
 }
 
 priv fn try_mutant(m: Mutant) -> Verdict needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    let path = "pkg/connectrpc/${m.file}.blood"
+    let path = "pkg/${m.dir}/${m.file}.blood"
     let source = std.text.from_utf8_lossy(std.sys.Fs.read(path)?)
     let parts = std.text.split(source, m.from)
     if parts.len() != 2 { return .Invalid }
@@ -56,6 +62,7 @@ priv fn test_output() -> str needs { std.sys.Process } fails { std.sys.IoError }
     let cmd = std.sys.command("blood")
     std.sys.arg(mut cmd, "test")
     std.sys.arg(mut cmd, "pkg/connectrpc/")
+    std.sys.arg(mut cmd, "pkg/proto/json/")
     let out = std.sys.Process.run_status(cmd)?
     "${out.stdout}${out.stderr}"
 }

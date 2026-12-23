@@ -29,6 +29,7 @@ priv fn call(request: connectrpc.conformance.v1.ClientCompatRequest) -> connectr
     if request.request_messages.len() != 1 { return unsupported("a unary call without exactly one message") }
     let options = connectrpc.CallOptions {}
     add_headers(mut options.headers, request.request_headers)
+    if request.codec == .Json { options.codec = .Json }
     if request.timeout_ms is .Some(ms) { options.timeout_ms = .Some(ms.to_u64()) }
     if request.message_receive_limit > 0 { options.max_response_bytes = request.message_receive_limit.to_u64() }
     std.sys.Clock.sleep(std.time.millis(request.request_delay_ms.to_i64()))

@@ -17,7 +17,8 @@ no file I/O: CLI handling, import loading from disk, and output writes live in
   [`pkg/grpc`](../../grpc/README.md)). Message-only files emit no sidecar.
 - **`<stem>.connect.blood`** (`generate/connect.blood`): optional typed Connect sidecars for files
   declaring services (client, `service` to implement, route registration and dispatch calling
-  [`pkg/connectrpc`](../../connectrpc/README.md)), in the namespace `<package>.connect`.
+  [`pkg/connectrpc`](../../connectrpc/README.md)), in the namespace `<package>.connect`. Each holds the
+  `proto.json` tables (`generate/json.blood`) for the messages of its file and that file's imports.
 - **`bproto.manifest`** (`render_manifest`): sorted tab-separated rows of `source_sha256`,
   `source_path`, and `output_path`.
 

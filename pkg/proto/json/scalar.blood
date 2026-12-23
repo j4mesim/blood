@@ -1,0 +1,224 @@
+/// Numbers, bools, enums and bytes between their JSON tokens and raw wire values.
+namespace proto.json;
+
+/// Writes a raw value as JSON. 64-bit integers are strings, as JavaScript's numbers can't hold them.
+priv fn put_raw(s: Schema, kind: Kind, raw: u64, mut w: std.json.Writer) {
+    match kind {
+        .Int32 | .Sfixed32 => w.i64(raw.to_u32().to_i32().to_i64()),
+        .Sint32 => w.i64(unzigzag(raw & 0xffff_ffff)),
+        .Uint32 | .Fixed32 => w.u64(raw & 0xffff_ffff),
+        .Int64 | .Sfixed64 => w.str("${raw.to_i64()}"),
+        .Sint64 => w.str("${unzigzag(raw)}"),
+        .Uint64 | .Fixed64 => w.str("${raw}"),
+        .Bool => w.bool(raw != 0),
+        .Float => {
+            let v = std.f32.from_bits(raw.to_u32())
+            if v.is_finite() { w.f32(v) } else { w.str(non_finite(v.to_f64())) }
+        },
+        .Double => {
+            let v = std.f64.from_bits(raw)
+            if v.is_finite() { w.f64(v) } else { w.str(non_finite(v)) }
+        },
+        .Enum(e) => {
+            let number = raw.to_u32().to_i32()
+            if holds_null(s, kind) { w.null(); return }
+            let first = s.enums[e.to_u64()].first.to_u64()
+            for i in first..first + s.enums[e.to_u64()].count.to_u64() {
+                if s.values[i].number == number { w.str(s.values[i].name); return }
+            }
+            w.i64(number.to_i64())
+        },
+        .String | .Bytes | .Message(_) => (),
+    }
+}
+
+priv fn non_finite(v: f64) -> str {
+    if v.is_nan() { "NaN" } else if v > 0.0 { "Infinity" } else { "-Infinity" }
+}
+
+priv fn unzigzag(raw: u64) -> i64 { (raw >> 1).to_i64() ^ -((raw & 1).to_i64()) }
+priv fn zigzag(v: i64) -> u64 { ((v << 1) ^ (v >> 63)).to_u64() }
+
+/// Whether `raw` is the default, which an implicit field leaves out. A `-0.0` isn't.
+priv fn is_default(kind: Kind, raw: u64) -> bool {
+    match kind {
+        .Int32 | .Uint32 | .Sint32 | .Enum(_) => raw & 0xffff_ffff == 0,
+        _ => raw == 0,
+    }
+}
+
+/// The raw value of the token at `p`. `None` is an enum name this schema doesn't know, which is
+/// dropped like an unknown field.
+priv fn read_raw(s: Schema, kind: Kind, mut p: std.json.Pull) -> Option<u64> fails { Error, std.json.Bad } {
+    let token = p.peek_kind()?
+    match kind {
+        .Bool => {
+            if token != .Bool { fail wrong("not a bool") }
+            let v = p.read_bool()?
+            return .Some(if v { 1 } else { 0 })
+        },
+        .Enum(e) => {
+            if token == .Null && holds_null(s, kind) {
+                p.read_null()?
+                return .Some(0)
+            }
+            if token == .Str {
+                let name = p.read_str()?
+                let first = s.enums[e.to_u64()].first.to_u64()
+                for i in first..first + s.enums[e.to_u64()].count.to_u64() {
+                    if s.values[i].name == name { return .Some(s.values[i].number.to_i64().to_u64()) }
+                }
+                return .None
+            }
+        },
+        _ => (),
+    }
+    // A number may also be quoted, whatever its kind.
+    let text: str = match token {
+        .Number => std.text.from_utf8_lossy(p.read_raw()?),
+        .Str => p.read_str()?,
+        _ => fail wrong("not a number"),
+    }
+    .Some(parse_number(kind, text)?)
+}
+
+/// The raw value `text` names, as a number token or the contents of a string.
+priv fn parse_number(kind: Kind, text: str) -> u64 fails { Error } {
+    match kind {
+        .Double => {
+            if special_float(text) is .Some(v) { return std.f64.to_bits(v) }
+            if !is_number(text) { fail wrong("not a number") }
+            let v = std.num.parse_f64(text) ?? fail wrong("not a number")
+            if !v.is_finite() { fail wrong("out of range for double") }
+            std.f64.to_bits(v)
+        },
+        .Float => {
+            if special_float(text) is .Some(v) { return std.f32.to_bits(v.to_f32()).to_u64() }
+            if !is_number(text) { fail wrong("not a number") }
+            let v = std.num.parse_f32(text) ?? fail wrong("not a number")
+            if !v.is_finite() { fail wrong("out of range for float") }
+            std.f32.to_bits(v).to_u64()
+        },
+        .Int32 | .Enum(_) => parse_signed(text, 0x7fff_ffff)?.to_u64(),
+        .Sfixed32 => parse_signed(text, 0x7fff_ffff)?.to_u64() & 0xffff_ffff,
+        .Sint32 => zigzag(parse_signed(text, 0x7fff_ffff)?),
+        .Int64 | .Sfixed64 => parse_signed(text, 0x7fff_ffff_ffff_ffff)?.to_u64(),
+        .Sint64 => zigzag(parse_signed(text, 0x7fff_ffff_ffff_ffff)?),
+        .Uint32 | .Fixed32 => parse_unsigned(text, 0xffff_ffff)?,
+        .Uint64 | .Fixed64 => parse_unsigned(text, 0xffff_ffff_ffff_ffff)?,
+        .Bool | .String | .Bytes | .Message(_) => fail wrong("not a number"),
+    }
+}
+
+/// The raw value a map key's text names. `kind` isn't `String`.
+priv fn parse_key(kind: Kind, text: str) -> u64 fails { Error } {
+    if kind != .Bool { return parse_number(kind, text)? }
+    match text { "true" => 1, "false" => 0, _ => fail wrong("not a bool") }
+}
+
+priv fn special_float(text: str) -> Option<f64> {
+    match text {
+        "NaN" => .Some(std.f64.from_bits(0x7ff8_0000_0000_0000)),
+        "Infinity" => .Some(std.f64.from_bits(0x7ff0_0000_0000_0000)),
+        "-Infinity" => .Some(std.f64.from_bits(0xfff0_0000_0000_0000)),
+        _ => .None,
+    }
+}
+
+priv fn parse_signed(text: str, max: u64) -> i64 fails { Error } {
+    let (negative, size) = parse_whole(text)?
+    if size > (if negative { max + 1 } else { max }) { fail wrong("out of range") }
+    // `max + 1` wraps to the lowest value, which is what its negation is.
+    if negative { 0u64.wrapping_sub(size).to_i64() } else { size.to_i64() }
+}
+
+priv fn parse_unsigned(text: str, max: u64) -> u64 fails { Error } {
+    let (negative, size) = parse_whole(text)?
+    if size > max || (negative && size != 0) { fail wrong("out of range") }
+    size
+}
+
+/// Whether `text` is a number by JSON's grammar, which the numbers inside strings follow too.
+priv fn is_number(text: str) -> bool { number_parts(text) is .Some(_) }
+
+/// Where a number's parts are: the integer digits, the fraction's, and the exponent.
+@derive(Copy)
+priv struct NumberParts { negative: bool, int_from: u64, int_to: u64, frac_to: u64, exponent: i64 }
+
+priv fn number_parts(text: str) -> Option<NumberParts> {
+    let n = text.len()
+    let negative = n > 0 && text.byte(0) == '-'
+    let int_from: u64 = if negative { 1 } else { 0 }
+    let int_to = digits_end(text, int_from)
+    if int_to == int_from || (text.byte(int_from) == '0' && int_to > int_from + 1) { return .None }
+    let at = int_to
+    if at < n && text.byte(at) == '.' {
+        at = digits_end(text, int_to + 1)
+        if at == int_to + 1 { return .None }
+    }
+    let frac_to = at
+    let exponent: i64 = 0
+    if at < n && (text.byte(at) == 'e' || text.byte(at) == 'E') {
+        at += 1
+        let down = at < n && text.byte(at) == '-'
+        if at < n && (text.byte(at) == '-' || text.byte(at) == '+') { at += 1 }
+        let to = digits_end(text, at)
+        if to == at { return .None }
+        for i in at..to {
+            // Far past any exponent that leaves a number in range, but below overflow.
+            if exponent < 1_000_000_000_000 { exponent = exponent * 10 + (text.byte(i) - '0').to_i64() }
+        }
+        if down { exponent = -exponent }
+        at = to
+    }
+    if at != n { return .None }
+    .Some(NumberParts { negative, int_from, int_to, frac_to, exponent })
+}
+
+priv fn digits_end(text: str, from: u64) -> u64 {
+    let i = from
+    while i < text.len() && text.byte(i) >= '0' && text.byte(i) <= '9' { i += 1 }
+    i
+}
+
+/// The sign and size of a number with no fractional part. `1.0` and `1e3` have none; `0.5` does.
+priv fn parse_whole(text: str) -> (bool, u64) fails { Error } {
+    let .Some(p) = number_parts(text) else { fail wrong("not a number") }
+    // Drop the trailing zeros, so what's left is whole exactly when its exponent isn't negative.
+    let end = p.frac_to
+    while end > p.int_from && (text.byte(end - 1) == '0' || text.byte(end - 1) == '.') { end -= 1 }
+    if end == p.int_from { return (p.negative, 0) }
+    let shift = p.exponent + p.int_to.to_i64() - end.to_i64() + (if end > p.int_to { 1 } else { 0 })
+    if shift < 0 { fail wrong("not a whole number") }
+    let size: u64 = 0
+    for i in p.int_from..end {
+        if text.byte(i) == '.' { continue }
+        size = times_ten_plus(size, (text.byte(i) - '0').to_u64())?
+    }
+    if shift > 19 { fail wrong("out of range") }
+    for _ in 0..shift { size = times_ten_plus(size, 0)? }
+    (p.negative, size)
+}
+
+priv fn times_ten_plus(size: u64, digit: u64) -> u64 fails { Error } {
+    if size > (0xffff_ffff_ffff_ffff - digit) / 10 { fail wrong("out of range") }
+    size * 10 + digit
+}
+
+/// Bytes from base64 in the standard or URL alphabet, padded or not.
+priv fn parse_bytes(text: str) -> Vec<u8> fails { Error } {
+    let end = text.len()
+    if end % 4 == 0 {
+        if end > 0 && text.byte(end - 1) == '=' { end -= 1 }
+        if end > 0 && text.byte(end - 1) == '=' { end -= 1 }
+    }
+    let url = false
+    for i in 0..end {
+        let c = text.byte(i)
+        if c == '=' { fail wrong("not base64") }
+        if c == '-' || c == '_' { url = true }
+    }
+    if end % 4 == 1 { fail wrong("not base64") }
+    std.enc.base64_decode_vec_with(text[0..end], if url { .UrlNoPad } else { .StandardNoPad }, .Lenient)
+        ?? fail wrong("not base64")
+}

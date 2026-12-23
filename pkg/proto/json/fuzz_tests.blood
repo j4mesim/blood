@@ -1,0 +1,81 @@
+/// Property tests for ProtoJSON over the table in `json_tests.blood`: whatever arrives is refused, or
+/// means the same after a round trip. `blood test --seeds 0:500` goes deeper.
+namespace proto.json;
+
+priv const TRIALS: u64 = 150
+
+priv const SAMPLES: [str; 8] = [
+    "{\"id\":-3,\"bigId\":\"9007199254740993\",\"ratio\":0.1,\"ok\":true,\"name\":\"é\",\"data\":\"AP8=\",\"color\":\"RED\",\"maybe\":0}",
+    "{\"nums\":[1,-1],\"names\":[\"\",\"b\"],\"smalls\":[{\"n\":1},{}],\"colors\":[\"NEG\",9],\"text\":\"x\"}",
+    "{\"byId\":{\"-1\":{\"note\":\"q\"},\"2\":{}},\"tones\":{\"a\":\"RED\"},\"flags\":{\"true\":1.5,\"false\":\"NaN\"},\"part\":{\"n\":7}}",
+    "{\"at\":\"2024-02-29T23:30:00.100+01:00\",\"took\":\"-1.500s\",\"mask\":\"a,fooBar.x\",\"count\":\"5\"}",
+    "{\"object\":{\"a\":null,\"b\":[1,\"x\",true,{},[]]},\"value\":[null,{\"k\":-0.5}],\"self\":{\"self\":{\"id\":1}}}",
+    "{\"any\":{\"@type\":\"x/t.Small\",\"n\":5}}",
+    "{\"any\":{\"@type\":\"x/google.protobuf.Any\",\"value\":{\"@type\":\"x/google.protobuf.Timestamp\",\"value\":\"1970-01-01T00:00:00Z\"}}}",
+    "{\"unknown\":[{\"id\":1}],\"small\":null}",
+]
+
+priv const PIECES: [str; 24] = [
+    "null", "0", "-1", "1e2", "2147483648", "\"\"", "\"NaN\"", "true", "[]", "{}", "é", "\"", "\\", "\\u00e9", "\\ud800", ",", ":", "{", "}", "[", "]", "_", ".", "\"id\"",
+]
+
+/// One to four edits to `bytes`.
+priv fn damage(mut t: std.Tape, mut bytes: Vec<u8>) {
+    for _ in 0..t.pick(4) + 1 {
+        if bytes.is_empty() { return }
+        let at = t.pick(bytes.len())
+        match t.pick(4) {
+            0 => bytes[at] = t.draw<u8>(),
+            1 => bytes.truncate(at + 1),
+            _ => {
+                let rest = bytes.view_of()[at..bytes.len()].to_vec()
+                bytes.truncate(at)
+                let piece: [u8] = PIECES[t.pick(PIECES.len)]
+                bytes.push_bytes(piece)
+                let skip = t.pick(4)
+                if skip < rest.len() { bytes.push_bytes(rest.view_of()[skip..rest.len()]) }
+            },
+        }
+    }
+}
+
+/// Whether `wire` has JSON that reads back as the same JSON, or is refused.
+priv fn wire_survives(schema: Schema, message: u32, wire: [u8]) -> bool {
+    let text = match (try to_json(schema, message, wire)) { .Ok(text) => text, .Err(_) => return true }
+    match (try from_json(schema, message, text)) {
+        .Ok(again) => (try to_json(schema, message, again)) == .Ok(text),
+        .Err(_) => false,
+    }
+}
+
+test "fuzz: damaged JSON is refused, or means the same after a round trip" (seed: u64) {
+    verify.property(name: "proto_json_text", seed: seed + 1, trials: TRIALS) { mut t =>
+        let schema = Schema { messages: MESSAGES, fields: FIELDS, enums: ENUMS, values: VALUES }
+        let sample: [u8] = SAMPLES[t.pick(SAMPLES.len)]
+        let bytes = sample.to_vec()
+        damage(mut t, mut bytes)
+        match (try from_json(schema, 0, bytes)) {
+            .Ok(wire) => match (try to_json(schema, 0, wire)) {
+                .Ok(text) => (try from_json(schema, 0, text)) == .Ok(wire),
+                .Err(_) => false,
+            },
+            .Err(_) => true,
+        }
+    }
+}
+
+test "fuzz: damaged wire bytes are refused, or have JSON that reads back" (seed: u64) {
+    verify.property(name: "proto_json_wire", seed: seed + 1, trials: TRIALS) { mut t =>
+        let schema = Schema { messages: MESSAGES, fields: FIELDS, enums: ENUMS, values: VALUES }
+        let bytes = from_json(schema, 0, SAMPLES[t.pick(SAMPLES.len)]) ?? []
+        damage(mut t, mut bytes)
+        wire_survives(schema, 0, bytes)
+    }
+}
+
+test "fuzz: any bytes as any message" (seed: u64) {
+    verify.property(name: "proto_json_bytes", seed: seed + 1, trials: TRIALS) { mut t =>
+        let schema = Schema { messages: MESSAGES, fields: FIELDS, enums: ENUMS, values: VALUES }
+        wire_survives(schema, t.pick(MESSAGES.len).to_u32(), t.bytes(24))
+    }
+}
