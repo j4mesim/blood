@@ -70,6 +70,43 @@ jobs:
           blood test pkg/connectrpc/
           blood test pkg/connectrpc/ --asan
           blood test pkg/connectrpc/ --ubsan
+      - name: Use it from another repository
+        # Names can clash there that don't in this workspace: `connect` did, with `http.connect`.
+        # A user has the released `std`, so the package goes on top of the release, not of `dev`.
+        env:
+          BLOOD_PKG_ALLOW_LOCAL: "1"
+        run: |
+          release="$RUNNER_TEMP/release"
+          git clone -q -c advice.detachedHead=false --depth 1 --branch v0.0.19 https://github.com/anomalyco/blood "$release"
+          cp -R pkg/connectrpc "$release/pkg/connectrpc"
+          git -C "$release" add pkg/connectrpc
+          git -C "$release" -c user.name=ci -c user.email=ci@localhost commit -qm connectrpc
+          mkdir -p "$RUNNER_TEMP/consumer/src" && cd "$RUNNER_TEMP/consumer"
+          source=".Git { url: \"file://$release\", rev: \"$(git -C "$release" rev-parse HEAD)\""
+          caps="caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]"
+          cat > package.blood <<END
+          Package {
+              name: "consumer"
+              src: "src"
+              deps: [
+                  Dep { name: "connectrpc", source: $source, path: "pkg/connectrpc" }, $caps }
+                  Dep { name: "http", source: $source, path: "pkg/http" }, $caps }
+              ]
+              grants: [
+                  Grant { via: ["http", "schedule"], caps: [.Clock] }
+                  Grant { via: ["http", "tls"], caps: [.Fs] }
+                  Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+              ]
+          }
+          END
+          cat > src/consumer.blood <<'END'
+          namespace consumer
+          pub fn answer(req: http.Request) -> http.Response needs { std.sys.Clock } {
+              connectrpc.serve_unary(req, connectrpc.ServerOptions {}, { _call, body => .Ok(body.to_vec()) })
+          }
+          END
+          blood pkg lock
+          blood check
       - name: Fuzz
         working-directory: ${{ env.WS }}
         run: blood test pkg/connectrpc/ -k fuzz --release --seeds 0:2000
