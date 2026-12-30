@@ -17,7 +17,7 @@ namespace sql.mysql
 
 /// Bounded pooled MySQL layer owning its `Pool` and draining/closing it on `provide` exit.
 /// Uses system TLS trust roots via `std.sys.TlsRoots` when TLS is negotiated.
-pub layer Open(config: PoolConfig): sql.Db, Mysql needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { sql.Error } {
+pub layer Open(config: PoolConfig): sql.Db, Mysql needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls } fails { sql.Error } {
     let pool: Pool = open_pool(config)?
     defer close_pool(move pool)
 
@@ -37,7 +37,7 @@ pub layer Open(config: PoolConfig): sql.Db, Mysql needs { std.sys.Net, std.sys.D
 
 /// Bounded pooled MySQL layer using an explicit `tls.TrustStore` (does not require
 /// `std.sys.TlsRoots`). Closes its pool cleanly on `provide` exit.
-pub layer OpenWithRoots(config: PoolConfig, move roots: tls.TrustStore): sql.Db, Mysql needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+pub layer OpenWithRoots(config: PoolConfig, move roots: tls.TrustStore): sql.Db, Mysql needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { sql.Error } {
     let pool: Pool = open_pool_with_roots(config, move roots)?
     defer close_pool(move pool)
 
@@ -57,7 +57,7 @@ pub layer OpenWithRoots(config: PoolConfig, move roots: tls.TrustStore): sql.Db,
 
 /// Borrow an externally managed `Pool` as `sql.Db` and `Mysql` without closing it on `provide`
 /// exit. Useful when sharing a pool across multiple scopes or inspecting `Pool.stats` after exit.
-pub layer Pooled(pool: Pool): sql.Db, Mysql needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+pub layer Pooled(pool: Pool): sql.Db, Mysql needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls } {
     fn dialect() -> sql.Dialect { .Mysql }
     fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } { pool_run(pool, tx, kind, s, params, stmt_id)? }
     fn run_batch(tx: sql.TxScope, ops: [sql.BatchOp]) -> Vec<sql.BatchOut> fails { sql.Error } { pool_run_batch(pool, tx, ops)? }
@@ -75,7 +75,7 @@ pub layer Pooled(pool: Pool): sql.Db, Mysql needs { std.sys.Net, std.sys.Dns, st
 /// Borrow an externally managed `Pool` opened via `Pool.open_with_roots` as `sql.Db` and `Mysql`
 /// without requiring `std.sys.TlsRoots` and without closing `pool` on `provide` exit.
 /// Fails with `sql.Error.Usage` if `pool` has no explicit `tls.TrustStore`.
-pub layer PooledWithRoots(pool: Pool): sql.Db, Mysql needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+pub layer PooledWithRoots(pool: Pool): sql.Db, Mysql needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { sql.Error } {
     let _checked: () = require_pool_roots(pool)?
 
     fn dialect() -> sql.Dialect { .Mysql }

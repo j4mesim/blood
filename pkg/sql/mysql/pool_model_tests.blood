@@ -632,7 +632,7 @@ test "prop: real MysqlPool matches shadow model across random command sequences"
         trials: SUT_TRIALS,
         shrink_replays: 32u64,
     ) { mut t =>
-        provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimPoll, std.sys.Dns.Memory, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
+        provide { tls.Unaudited, std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimPoll, std.sys.Dns.Memory, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
             let net_ok: bool = try {
                 provide { MockMysqlNet() } {
                     let port: u16 = MockMysql.port()

@@ -74,7 +74,7 @@ priv fn run_exec_prepared(
     mysql_params: [mysql.Param],
     stmt_id: u64,
     prepare: mysql.PrepareMode,
-) -> Result<mysql.ExecResult, mysql.Error> needs { std.sys.Net, std.sys.Poll } {
+) -> Result<mysql.ExecResult, mysql.Error> needs { std.sys.Net, std.sys.Poll, tls.Tls } {
     try {
         .Ok(conn.exec(mysql_sql, mysql_params, stmt_id, prepare)?)
     } catch {
@@ -90,7 +90,7 @@ priv fn run_query_prepared(
     mysql_params: [mysql.Param],
     stmt_id: u64,
     prepare: mysql.PrepareMode,
-) -> Result<mysql.QueryResult, mysql.Error> needs { std.sys.Net, std.sys.Poll } {
+) -> Result<mysql.QueryResult, mysql.Error> needs { std.sys.Net, std.sys.Poll, tls.Tls } {
     try {
         .Ok(conn.query(mysql_sql, mysql_params, stmt_id, prepare)?)
     } catch {
@@ -106,7 +106,7 @@ priv fn run_exec_on(
     params: [sql.Val],
     stmt_id: u64,
     prepare: mysql.PrepareMode,
-) -> Result<mysql.ExecResult, mysql.Error> needs { std.sys.Net, std.sys.Poll } fails { sql.Error } {
+) -> Result<mysql.ExecResult, mysql.Error> needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { sql.Error } {
     let (mysql_sql, mysql_params): (str, Vec<mysql.Param>) = prepare_stmt_inputs(query, params)?
     run_exec_prepared(mut conn, mysql_sql, mysql_params.view_of(), stmt_id, prepare)
 }
@@ -119,7 +119,7 @@ priv fn run_query_on(
     params: [sql.Val],
     stmt_id: u64,
     prepare: mysql.PrepareMode,
-) -> Result<mysql.QueryResult, mysql.Error> needs { std.sys.Net, std.sys.Poll } fails { sql.Error } {
+) -> Result<mysql.QueryResult, mysql.Error> needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { sql.Error } {
     let (mysql_sql, mysql_params): (str, Vec<mysql.Param>) = prepare_stmt_inputs(query, params)?
     run_query_prepared(mut conn, mysql_sql, mysql_params.view_of(), stmt_id, prepare)
 }
