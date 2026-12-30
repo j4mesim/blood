@@ -174,7 +174,7 @@ pub fn Conn.clear_stmt_cache(mut c: Conn) {
 /// byte, readable application byte, peer EOF, or `POLLERR`/`POLLHUP` marks `c` closed and returns
 /// `false`. Over TLS 1.3, complete post-handshake control records (such as `NewSessionTicket`) are
 /// absorbed transparently when they yield no application data or error.
-pub fn Conn.check_idle(mut c: Conn) -> bool needs { std.sys.Net, std.sys.Poll } {
+pub fn Conn.check_idle(mut c: Conn) -> bool needs { std.sys.Net, std.sys.Poll, tls.Tls } {
     if c.closed { return false }
     if c.rx_pos < c.rx.len() {
         c.closed = true
@@ -326,7 +326,7 @@ priv fn conn_compact_rx(mut c: Conn) {
     }
 }
 
-priv fn conn_read_into_rx(mut c: Conn, deadline_ns: Option<u64>, timeout_msg: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+priv fn conn_read_into_rx(mut c: Conn, deadline_ns: Option<u64>, timeout_msg: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { Error } {
     conn_compact_rx(mut c)
     let n: u64 = try {
         match deadline_ns {
@@ -345,7 +345,7 @@ priv fn conn_read_into_rx(mut c: Conn, deadline_ns: Option<u64>, timeout_msg: st
     }
 }
 
-priv fn conn_read_into_rx_blocking(mut c: Conn) needs { std.sys.Net, std.sys.Poll } fails { Error } {
+priv fn conn_read_into_rx_blocking(mut c: Conn) needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     conn_compact_rx(mut c)
     let n: u64 = try {
         transport_read_some(mut c.transport, mut c.rx, READ_CHUNK)?
@@ -394,7 +394,7 @@ priv fn conn_consume_header(mut c: Conn) -> (u32, u8) fails { Error } {
 /// Reads one complete logical MySQL packet (including `0xFFFFFF` continuations) into `c.packet`,
 /// verifying wrapping sequence IDs starting at `seq` and enforcing `c.max_packet_bytes`.
 /// Marks `c` closed on any I/O, EOF, framing, sequence, or size-limit error.
-priv fn conn_read_packet(mut c: Conn, mut seq: u8) needs { std.sys.Net, std.sys.Poll } fails { Error } {
+priv fn conn_read_packet(mut c: Conn, mut seq: u8) needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     c.packet.clear()
     let cur_seq: u8 = seq
     let total: u64 = 0u64
@@ -436,7 +436,7 @@ priv fn conn_read_packet_deadline(
     mut seq: u8,
     deadline_ns: u64,
     timeout_msg: str,
-) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { Error } {
     c.packet.clear()
     let cur_seq: u8 = seq
     let total: u64 = 0u64
@@ -480,7 +480,7 @@ priv fn conn_read_packet_deadline(
 /// Encoding errors clear `c.tx` without writing to the socket or marking `c` closed (leaving
 /// `c.pending_closes` intact). Write errors mark `c` closed and clear `c.pending_closes`.
 /// Returns the next expected response sequence ID for the command in `c.payload`.
-priv fn conn_send_staged(mut c: Conn, flush_closes: bool, has_cmd: bool) -> u8 needs { std.sys.Net, std.sys.Poll } fails { Error } {
+priv fn conn_send_staged(mut c: Conn, flush_closes: bool, has_cmd: bool) -> u8 needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     c.tx.clear()
     defer c.tx.zeroize()
     let enc_res: Result<u8, Error> = try {
@@ -566,7 +566,7 @@ priv fn negotiate_greeting(
     move stream: TcpTransport,
     allow_tls: bool,
     deadline_ns: u64,
-) -> GreetingStep needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+) -> GreetingStep needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { Error } {
     errdefer stream.close()
     validate_config(config)?
     let maybe_name: Option<tls.ServerName> = if allow_tls {
@@ -642,7 +642,7 @@ priv fn finish_connect(
     plugin: AuthPlugin,
     initial_seq: u8,
     deadline_ns: u64,
-) -> Conn needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+) -> Conn needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { Error } {
     let conn: Conn = Conn {
         transport,
         conn_id: next_conn_id(),
@@ -705,7 +705,7 @@ priv fn run_handshake_auth(
     plugin: AuthPlugin,
     initial_seq: u8,
     deadline_ns: u64,
-) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { Error } {
     let pw_bs: [u8] = config.password
     let seq: u8 = initial_seq
 
@@ -776,7 +776,7 @@ priv fn finish_tls_upgrade(
     plugin: AuthPlugin,
     seq: u8,
     deadline_ns: u64,
-) -> Conn needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Error } {
+) -> Conn needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Error } {
     if roots.len() == 0u64 {
         tcp.close()
         fail Error.Tls("TLS trust store is empty")
@@ -789,7 +789,7 @@ priv fn connect_with_stream_deadline(
     config: Config,
     move stream: TcpTransport,
     deadline_ns: u64,
-) -> Conn needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Error } {
+) -> Conn needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls } fails { Error } {
     match negotiate_greeting(config, move stream, true, deadline_ns)? {
         .Plain { tcp, greeting, client_caps, plugin, seq } => {
             finish_connect(config, .Plain(move tcp), false, false, move greeting, client_caps, plugin, seq, deadline_ns)?
@@ -817,7 +817,7 @@ priv fn connect_with_stream_roots_deadline(
     move stream: TcpTransport,
     move roots: tls.TrustStore,
     deadline_ns: u64,
-) -> Conn needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Error } {
+) -> Conn needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Error } {
     match negotiate_greeting(config, move stream, true, deadline_ns)? {
         .Plain { tcp, greeting, client_caps, plugin, seq } => {
             finish_connect(config, .Plain(move tcp), false, false, move greeting, client_caps, plugin, seq, deadline_ns)?
@@ -831,7 +831,7 @@ priv fn connect_with_stream_roots_deadline(
 /// Dials a MySQL / MariaDB server over IPv4 or IPv6 TCP using `config`, performs optional TLS 1.3
 /// (`SSLRequest`) upgrade according to `config.sslmode` (loading system trust roots on demand via
 /// `std.sys.TlsRoots`), and completes the authentication handshake.
-pub fn connect(config: Config) -> Conn needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Error } {
+pub fn connect(config: Config) -> Conn needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls } fails { Error } {
     validate_config(config)?
     let _ = validate_tls_host(config)?
     let deadline_ns: u64 = compute_deadline_ns(config.connect_timeout_ms)
@@ -841,7 +841,7 @@ pub fn connect(config: Config) -> Conn needs { std.sys.Net, std.sys.Dns, std.sys
 
 /// Dials a MySQL / MariaDB server over TCP using `config` and an explicit `tls.TrustStore`
 /// (does not require `std.sys.TlsRoots`).
-pub fn connect_with_roots(config: Config, move roots: tls.TrustStore) -> Conn needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Error } {
+pub fn connect_with_roots(config: Config, move roots: tls.TrustStore) -> Conn needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Error } {
     validate_config(config)?
     let _ = validate_tls_host(config)?
     let deadline_ns: u64 = compute_deadline_ns(config.connect_timeout_ms)
@@ -852,14 +852,14 @@ pub fn connect_with_roots(config: Config, move roots: tls.TrustStore) -> Conn ne
 /// Runs the MySQL / MariaDB handshake (including optional TLS 1.3 `SSLRequest` upgrade using
 /// `tls.TrustStore.system()` on demand) over an already-open `TcpTransport`.
 /// Always closes `stream` on error.
-pub fn connect_with_stream(config: Config, move stream: TcpTransport) -> Conn needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Error } {
+pub fn connect_with_stream(config: Config, move stream: TcpTransport) -> Conn needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls } fails { Error } {
     let deadline_ns: u64 = compute_deadline_ns(config.connect_timeout_ms)
     connect_with_stream_deadline(config, move stream, deadline_ns)?
 }
 
 /// Runs the MySQL / MariaDB handshake using an explicit `tls.TrustStore` over an already-open
 /// `TcpTransport`. Always closes `stream` on error.
-pub fn connect_with_stream_roots(config: Config, move stream: TcpTransport, move roots: tls.TrustStore) -> Conn needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Error } {
+pub fn connect_with_stream_roots(config: Config, move stream: TcpTransport, move roots: tls.TrustStore) -> Conn needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Error } {
     let deadline_ns: u64 = compute_deadline_ns(config.connect_timeout_ms)
     connect_with_stream_roots_deadline(config, move stream, move roots, deadline_ns)?
 }
@@ -872,7 +872,7 @@ pub fn connect_with_stream_roots(config: Config, move stream: TcpTransport, move
 /// `Error.Unsupported`). `config.host` is still validated (for example `"localhost"`).
 /// Note: `std.sys.Unix.connect` has no kernel connect timeout, so `connect_timeout_ms` applies
 /// to the greeting and authentication exchange after the socket connects, not to `connect(2)`.
-pub fn connect_unix(config: Config, path: str) -> Conn needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock } fails { Error } {
+pub fn connect_unix(config: Config, path: str) -> Conn needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, tls.Tls } fails { Error } {
     validate_config(config)?
     if config.sslmode is .Require | .VerifyFull {
         fail Error.Unsupported("TLS is not supported over Unix domain sockets; use sslmode=disable or prefer")
@@ -926,7 +926,7 @@ priv fn conn_decode_err_packet(mut c: Conn) -> Error {
     }
 }
 
-priv fn conn_read_ok_or_err(mut c: Conn, mut seq: u8) -> OkPacket needs { std.sys.Net, std.sys.Poll } fails { Error } {
+priv fn conn_read_ok_or_err(mut c: Conn, mut seq: u8) -> OkPacket needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     conn_read_packet(mut c, mut seq)?
     let n: u64 = c.packet.len()
     if n == 0u64 {
@@ -952,7 +952,7 @@ priv fn conn_read_ok_or_err(mut c: Conn, mut seq: u8) -> OkPacket needs { std.sy
     ok
 }
 
-priv fn conn_read_eof_or_err(mut c: Conn, mut seq: u8) needs { std.sys.Net, std.sys.Poll } fails { Error } {
+priv fn conn_read_eof_or_err(mut c: Conn, mut seq: u8) needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     conn_read_packet(mut c, mut seq)?
     let n: u64 = c.packet.len()
     if n == 0u64 {
@@ -973,7 +973,7 @@ priv fn conn_read_eof_or_err(mut c: Conn, mut seq: u8) needs { std.sys.Net, std.
     c.status_flags = eof.status_flags
 }
 
-priv fn conn_read_columns(mut c: Conn, mut seq: u8, count: u64) -> Vec<ColumnDesc> needs { std.sys.Net, std.sys.Poll } fails { Error } {
+priv fn conn_read_columns(mut c: Conn, mut seq: u8, count: u64) -> Vec<ColumnDesc> needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     let cols: Vec<ColumnDesc> = Vec.with_capacity<ColumnDesc>(count)
     for _ in 0u64..count {
         conn_read_packet(mut c, mut seq)?
@@ -988,7 +988,7 @@ priv fn conn_read_columns(mut c: Conn, mut seq: u8, count: u64) -> Vec<ColumnDes
     cols
 }
 
-priv fn conn_read_resultset(mut c: Conn, mut seq: u8, is_binary: bool, want_rows: bool) -> QueryResult needs { std.sys.Net, std.sys.Poll } fails { Error } {
+priv fn conn_read_resultset(mut c: Conn, mut seq: u8, is_binary: bool, want_rows: bool) -> QueryResult needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     c.last_result_started = false
     conn_read_packet(mut c, mut seq)?
     let n: u64 = c.packet.len()
@@ -1221,7 +1221,7 @@ priv fn sql_is_call_stmt(sql: str) -> bool {
         || (sql_match_keyword(bs, pos, "execute") is .Some(_))
 }
 
-priv fn conn_run_text_query_internal(mut c: Conn, sql: str, want_rows: bool, allow_aborted: bool) -> QueryResult needs { std.sys.Net, std.sys.Poll } fails { Error } {
+priv fn conn_run_text_query_internal(mut c: Conn, sql: str, want_rows: bool, allow_aborted: bool) -> QueryResult needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     if allow_aborted {
         if c.closed { fail .Closed }
     } else {
@@ -1253,11 +1253,11 @@ priv fn conn_run_text_query_internal(mut c: Conn, sql: str, want_rows: bool, all
     }
 }
 
-priv fn conn_run_text_query(mut c: Conn, sql: str, want_rows: bool) -> QueryResult needs { std.sys.Net, std.sys.Poll } fails { Error } {
+priv fn conn_run_text_query(mut c: Conn, sql: str, want_rows: bool) -> QueryResult needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     conn_run_text_query_internal(mut c, sql, want_rows, false)?
 }
 
-priv fn conn_prepare_raw(mut c: Conn, sql: str) -> PreparedStmt needs { std.sys.Net, std.sys.Poll } fails { Error } {
+priv fn conn_prepare_raw(mut c: Conn, sql: str) -> PreparedStmt needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     conn_require_ready(c)?
     c.payload.clear()
     defer c.payload.zeroize()
@@ -1317,7 +1317,7 @@ priv fn conn_execute_raw(
     want_rows: bool,
     invalidates_cache: bool,
     is_call: bool,
-) -> QueryResult needs { std.sys.Net, std.sys.Poll } fails { Error } {
+) -> QueryResult needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     conn_require_ready(c)?
     if params.len() != expected_params {
         fail Error.Codec("parameter count mismatch for prepared statement")
@@ -1350,7 +1350,7 @@ priv fn conn_prepare_or_fallback(
     mut c: Conn,
     sql: str,
     allow_text_fallback: bool,
-) -> Option<PreparedStmt> needs { std.sys.Net, std.sys.Poll } fails { Error } {
+) -> Option<PreparedStmt> needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     let evicted_on_limit: bool = false
     while true {
         let prep_res: Result<PreparedStmt, Error> = try {
@@ -1398,7 +1398,7 @@ priv fn conn_run_statement(
     stmt_id: u64,
     prepare: PrepareMode,
     want_rows: bool,
-) -> QueryResult needs { std.sys.Net, std.sys.Poll } fails { Error } {
+) -> QueryResult needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     conn_require_ready(c)?
     if params.len() == 0u64 && stmt_id == 0u64 {
         return conn_run_text_query(mut c, sql, want_rows)?
@@ -1504,7 +1504,7 @@ priv fn check_stmt_owner(c: Conn, stmt: PreparedStmt) fails { Error } {
 // --- Public command API ---
 
 /// Sends `COM_PING` (`0x0E`) and waits for the server's `OK_Packet`.
-pub fn Conn.ping(mut c: Conn) needs { std.sys.Net, std.sys.Poll } fails { Error } {
+pub fn Conn.ping(mut c: Conn) needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     if c.closed { fail .Closed }
     c.payload.clear()
     defer c.payload.zeroize()
@@ -1516,7 +1516,7 @@ pub fn Conn.ping(mut c: Conn) needs { std.sys.Net, std.sys.Poll } fails { Error 
 
 /// Switches the active schema using `COM_INIT_DB` (`0x02`), clearing the prepared-statement cache
 /// on success so statements prepared against the previous default database are never reused.
-pub fn Conn.use_database(mut c: Conn, database: str) needs { std.sys.Net, std.sys.Poll } fails { Error } {
+pub fn Conn.use_database(mut c: Conn, database: str) needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     conn_require_ready(c)?
     c.payload.clear()
     defer c.payload.zeroize()
@@ -1530,7 +1530,7 @@ pub fn Conn.use_database(mut c: Conn, database: str) needs { std.sys.Net, std.sy
 /// Resets server session state via `COM_RESET_CONNECTION` (`0x1F`), clearing the prepared-statement
 /// cache (and pending closes) and bumping the connection's `reset_epoch` so previously issued
 /// `PreparedStmt` handles are rejected locally.
-pub fn Conn.reset(mut c: Conn) needs { std.sys.Net, std.sys.Poll } fails { Error } {
+pub fn Conn.reset(mut c: Conn) needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     if c.closed { fail .Closed }
     if c.in_tx_scope || c.savepoint_depth > 0u64 || c.tx_aborted {
         fail Error.Protocol("cannot reset connection inside an active or aborted transaction scope")
@@ -1555,7 +1555,7 @@ pub fn Conn.reset(mut c: Conn) needs { std.sys.Net, std.sys.Poll } fails { Error
 /// Executes a single SQL statement via the text protocol (`COM_QUERY`, `0x03`).
 ///
 /// Rejects `LOCAL INFILE` (`0xFB`) requests with `Error.Protocol` and marks `c` closed.
-pub fn Conn.simple_query(mut c: Conn, sql: str) -> QueryResult needs { std.sys.Net, std.sys.Poll } fails { Error } {
+pub fn Conn.simple_query(mut c: Conn, sql: str) -> QueryResult needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     conn_run_text_query(mut c, sql, true)?
 }
 
@@ -1574,7 +1574,7 @@ pub fn Conn.exec(
     params: [Param],
     stmt_id: u64 = 0u64,
     prepare: PrepareMode = .Auto,
-) -> ExecResult needs { std.sys.Net, std.sys.Poll } fails { Error } {
+) -> ExecResult needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     let res: QueryResult = conn_run_statement(mut c, sql, params, stmt_id, prepare, false)?
     query_result_to_exec(move res)
 }
@@ -1589,13 +1589,13 @@ pub fn Conn.query(
     params: [Param],
     stmt_id: u64 = 0u64,
     prepare: PrepareMode = .Auto,
-) -> QueryResult needs { std.sys.Net, std.sys.Poll } fails { Error } {
+) -> QueryResult needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     conn_run_statement(mut c, sql, params, stmt_id, prepare, true)?
 }
 
 /// Prepares `sql` via `COM_STMT_PREPARE` (`0x16`) and returns an owned `PreparedStmt` handle bound
 /// to this connection and its current `reset_epoch`.
-pub fn Conn.prepare(mut c: Conn, sql: str) -> PreparedStmt needs { std.sys.Net, std.sys.Poll } fails { Error } {
+pub fn Conn.prepare(mut c: Conn, sql: str) -> PreparedStmt needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     match conn_prepare_or_fallback(mut c, sql, false)? {
         .Some(stmt) => move stmt,
         .None => fail Error.Unsupported("statement cannot be prepared"),
@@ -1603,7 +1603,7 @@ pub fn Conn.prepare(mut c: Conn, sql: str) -> PreparedStmt needs { std.sys.Net, 
 }
 
 /// Executes an explicit `PreparedStmt` via `COM_STMT_EXECUTE` (`0x17`) and returns `ExecResult`.
-pub fn Conn.exec_stmt(mut c: Conn, stmt: PreparedStmt, params: [Param]) -> ExecResult needs { std.sys.Net, std.sys.Poll } fails { Error } {
+pub fn Conn.exec_stmt(mut c: Conn, stmt: PreparedStmt, params: [Param]) -> ExecResult needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     conn_require_ready(c)?
     check_stmt_owner(c, stmt)?
     let res: QueryResult = conn_execute_raw(mut c, stmt.id, stmt.num_params.to_u64(), params, false, stmt.invalidates_cache, stmt.is_call)?
@@ -1611,14 +1611,14 @@ pub fn Conn.exec_stmt(mut c: Conn, stmt: PreparedStmt, params: [Param]) -> ExecR
 }
 
 /// Executes an explicit `PreparedStmt` via `COM_STMT_EXECUTE` (`0x17`) and returns `QueryResult`.
-pub fn Conn.query_stmt(mut c: Conn, stmt: PreparedStmt, params: [Param]) -> QueryResult needs { std.sys.Net, std.sys.Poll } fails { Error } {
+pub fn Conn.query_stmt(mut c: Conn, stmt: PreparedStmt, params: [Param]) -> QueryResult needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     conn_require_ready(c)?
     check_stmt_owner(c, stmt)?
     conn_execute_raw(mut c, stmt.id, stmt.num_params.to_u64(), params, true, stmt.invalidates_cache, stmt.is_call)?
 }
 
 /// Resets server-side data on an explicit `PreparedStmt` via `COM_STMT_RESET` (`0x1A`).
-pub fn Conn.reset_stmt(mut c: Conn, stmt: PreparedStmt) needs { std.sys.Net, std.sys.Poll } fails { Error } {
+pub fn Conn.reset_stmt(mut c: Conn, stmt: PreparedStmt) needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     if c.closed { fail .Closed }
     check_stmt_owner(c, stmt)?
     c.payload.clear()
@@ -1631,7 +1631,7 @@ pub fn Conn.reset_stmt(mut c: Conn, stmt: PreparedStmt) needs { std.sys.Net, std
 
 /// Closes an explicit `PreparedStmt` immediately via `COM_STMT_CLOSE` (`0x19`, no server reply),
 /// flushing any previously queued cache closes alongside it.
-pub fn Conn.close_stmt(mut c: Conn, move stmt: PreparedStmt) needs { std.sys.Net, std.sys.Poll } fails { Error } {
+pub fn Conn.close_stmt(mut c: Conn, move stmt: PreparedStmt) needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     if c.closed { fail .Closed }
     check_stmt_owner(c, stmt)?
     c.payload.clear()
@@ -1643,7 +1643,7 @@ pub fn Conn.close_stmt(mut c: Conn, move stmt: PreparedStmt) needs { std.sys.Net
 
 /// Sends `COM_QUIT` (`0x01`) when the connection is still healthy, wipes retained scratch
 /// buffers, and closes the transport.
-pub fn Conn.close(move c: Conn) needs { std.sys.Net, std.sys.Poll } {
+pub fn Conn.close(move c: Conn) needs { std.sys.Net, std.sys.Poll, tls.Tls } {
     let Conn { transport, rx, tx, payload, packet, closed, .. } = move c
     rx.zeroize()
     tx.zeroize()

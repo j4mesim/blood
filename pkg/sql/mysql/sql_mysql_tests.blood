@@ -943,7 +943,7 @@ priv fn assert_open_err(config: PoolConfig, want: sql.Error) needs { std.test.As
     match move (try Pool.open(config)) {
         .Err(e) => assert e == want,
         .Ok(p) => {
-            provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv } { p.close() }
+            provide { tls.Unaudited, std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv } { p.close() }
             assert false
         }
     }
@@ -1189,7 +1189,7 @@ test "Val <-> Param/Value conversions, BIGINT UNSIGNED, non-finite floats, StmtC
 // --- End-to-end hermetic SimNet tests ---
 
 test "sql.Db query, exec, ?N reorder, BIGINT UNSIGNED, Returning rejection, exec_script, batch" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimPoll, std.sys.Dns.Memory, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
+    provide { tls.Unaudited, std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimPoll, std.sys.Dns.Memory, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
         provide { MockMysqlNet() } {
             let port: u16 = MockMysql.port()
             provide { Open(test_pool_cfg(port, 2u64, 16u64)) } {
@@ -1257,7 +1257,7 @@ test "sql.Db query, exec, ?N reorder, BIGINT UNSIGNED, Returning rejection, exec
 }
 
 test "Pool check_idle discards stray-byte and closed idle conns, test_on_checkout, reset_on_release, clear_stmt_caches, evict_expired" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimPoll, std.sys.Dns.Memory, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
+    provide { tls.Unaudited, std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimPoll, std.sys.Dns.Memory, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
         provide { MockMysqlNet() } {
             let port: u16 = MockMysql.port()
             // 1. check_idle discards stray-byte and server-closed idle conns; clear_stmt_caches triggers COM_STMT_CLOSE.
@@ -1348,7 +1348,7 @@ test "Pool check_idle discards stray-byte and closed idle conns, test_on_checkou
 }
 
 test "transactions, begin_with, SET TRANSACTION failure discard, savepoints, abort latching, last_server_error, rollback failure discard" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimPoll, std.sys.Dns.Memory, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
+    provide { tls.Unaudited, std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimPoll, std.sys.Dns.Memory, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
         provide { MockMysqlNet() } {
             let port: u16 = MockMysql.port()
             provide { Open(test_pool_cfg(port, 2u64, 8u64)) } {
@@ -1445,7 +1445,7 @@ test "transactions, begin_with, SET TRANSACTION failure discard, savepoints, abo
     }
 }
 
-priv fn run_with_roots_no_tlsroots(port: u16) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.test.Asserts } fails { sql.Error } {
+priv fn run_with_roots_no_tlsroots(port: u16) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.test.Asserts, tls.Tls } fails { sql.Error } {
     let p: Pool = Pool.open_with_roots(test_pool_cfg(port, 1u64, 4u64), tls.TrustStore.new())?
     defer p.close()
     let l: Lease = p.acquire_with_roots()?
@@ -1460,7 +1460,7 @@ priv fn run_with_roots_no_tlsroots(port: u16) needs { std.sys.Net, std.sys.Dns, 
 }
 
 test "OpenWithRoots, PooledWithRoots, acquire_with_roots, and warmup_with_roots omit TlsRoots" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimPoll, std.sys.Dns.Memory, std.sys.Random.Fixed } {
+    provide { tls.Unaudited, std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimPoll, std.sys.Dns.Memory, std.sys.Random.Fixed } {
         provide { MockMysqlNet() } {
             let port: u16 = MockMysql.port()
             run_with_roots_no_tlsroots(port)?
@@ -1479,7 +1479,7 @@ test "OpenWithRoots, PooledWithRoots, acquire_with_roots, and warmup_with_roots 
 }
 
 test "Pool.warmup creates up to min_idle and propagates server 1040 Busy without leaking leases" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimPoll, std.sys.Dns.Memory, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
+    provide { tls.Unaudited, std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimPoll, std.sys.Dns.Memory, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
         provide { MockMysqlNet() } {
             let port: u16 = MockMysql.port()
             let p: Pool = Pool.open(PoolConfig {
@@ -1515,7 +1515,7 @@ priv fn helper_commit_err(tx_id: u64) -> Option<sql.Error> needs { sql.Db } {
 test "concurrent callers observe Busy while commit is in flight and acquire timeout fails Timeout" {
     assert_portable_shareable<Pool>()
     assert_portable<Lease>()
-    provide { std.tasks.Tasks = std.tasks.PoolTasks, std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimPoll, std.sys.Dns.Memory, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
+    provide { tls.Unaudited, std.tasks.Tasks = std.tasks.PoolTasks, std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimPoll, std.sys.Dns.Memory, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
         provide { MockMysqlNet() } {
             let port: u16 = MockMysql.port()
             provide { Open(test_pool_cfg(port, 2u64, 8u64)) } {

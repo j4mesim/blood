@@ -43,11 +43,11 @@ priv fn test_roots() -> tls.TrustStore fails { tls.CertRejected } {
     roots
 }
 
-priv fn test_tls_server() -> tls.TlsServer fails { tls.ServerConfigError } {
+priv fn test_tls_server() -> tls.Server needs { tls.Tls } fails { tls.Error, tls.ServerConfigError } {
     let raw_key: Vec<u8> = conn_test_hex(TLS_TEST_KEY)
     let key: tls.ServerKey = tls.ServerKey.ed25519(tls.array32(raw_key.view_of()))
     std.crypto.Wipe.wipe_in_place(mut raw_key)
-    tls.TlsServer.from_config(tls.ServerConfig {
+    tls.Tls.open_server(tls.ServerConfig {
         identities: [tls.ServerIdentity { chain: [conn_test_hex(TLS_TEST_LEAF)], key, names: ["example.test"] }],
         fallback: .Some(0u64),
         alpn: [],
@@ -252,7 +252,7 @@ priv fn base_config(max_cached: u64) -> Config {
     }
 }
 
-priv fn open_ready_conn_caps(max_cached: u64, caps: u32) -> (Conn, std.os.Fd) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { std.sys.IoError, Error } {
+priv fn open_ready_conn_caps(max_cached: u64, caps: u32) -> (Conn, std.os.Fd) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls } fails { std.sys.IoError, Error } {
     let (cfd, sfd): (std.os.Fd, std.os.Fd) = sim_pair()?
     let wire: std.bytes.Bytes = std.bytes.Bytes.new()
     push_handshake("8.4.0-test", 77u32, caps, TEST_SCRAMBLE, AUTH_PLUGIN_NATIVE, mut wire)
@@ -269,7 +269,7 @@ priv fn open_ready_conn_caps(max_cached: u64, caps: u32) -> (Conn, std.os.Fd) ne
     (conn, sfd)
 }
 
-priv fn open_ready_conn(max_cached: u64) -> (Conn, std.os.Fd) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { std.sys.IoError, Error } {
+priv fn open_ready_conn(max_cached: u64) -> (Conn, std.os.Fd) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls } fails { std.sys.IoError, Error } {
     open_ready_conn_caps(max_cached, BASE_SERVER_CAPS)?
 }
 
@@ -278,7 +278,7 @@ priv fn body_str(pkt: RawPacket) -> str {
 }
 
 test "plain native handshake, getters, close COM_QUIT, and early ERR_Packet" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
+    provide { tls.Unaudited, std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
         {
             let (cfd, sfd): (std.os.Fd, std.os.Fd) = sim_pair()?
             defer std.sys.Net.close_quiet(move sfd)
@@ -341,7 +341,7 @@ test "plain native handshake, getters, close COM_QUIT, and early ERR_Packet" {
 }
 
 test "caching_sha2_password fast auth, plaintext full-auth refusal, AuthSwitch, and loop cap" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
+    provide { tls.Unaudited, std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
         // Fast auth [0x01, 0x03] -> OK succeeds over plaintext TCP.
         {
             let (cfd, sfd): (std.os.Fd, std.os.Fd) = sim_pair()?
@@ -451,7 +451,7 @@ test "SSLRequest negotiation, no-downgrade, TLS 1.3 error mapping, and handshake
         _ => assert false,
     }
 
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
+    provide { tls.Unaudited, std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
         // Prefer without CLIENT_SSL stays plaintext.
         {
             let (cfd, sfd): (std.os.Fd, std.os.Fd) = sim_pair()?
@@ -557,7 +557,7 @@ test "SSLRequest negotiation, no-downgrade, TLS 1.3 error mapping, and handshake
 }
 
 test "simple_query with and without CLIENT_DEPRECATE_EOF, LOCAL INFILE refusal, and sequence mismatch" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
+    provide { tls.Unaudited, std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
         // With CLIENT_DEPRECATE_EOF.
         {
             let (conn, sfd): (Conn, std.os.Fd) = open_ready_conn(0u64)?
@@ -643,7 +643,7 @@ test "simple_query with and without CLIENT_DEPRECATE_EOF, LOCAL INFILE refusal, 
 }
 
 test "exec, binary query, LRU cache hit/collision/eviction, ER_NEED_REPREPARE, and ER_UNSUPPORTED_PS" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
+    provide { tls.Unaudited, std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
         let (conn, sfd): (Conn, std.os.Fd) = open_ready_conn(2u64)?
         defer std.sys.Net.close_quiet(move sfd)
         defer conn.close()
@@ -815,13 +815,13 @@ test "exec, binary query, LRU cache hit/collision/eviction, ER_NEED_REPREPARE, a
             assert sent.len() == 1u64 && sent[0u64].body[0u64] == COM_STMT_PREPARE
         }
     }
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
+    provide { tls.Unaudited, std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
         assert std.sim.NetCtrl.open_socket_count() == 0u64
     }
 }
 
 test "explicit PreparedStmt lifecycle, stale epoch/conn rejection, use_database, and reset" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
+    provide { tls.Unaudited, std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
         {
             let (c1, s1): (Conn, std.os.Fd) = open_ready_conn(4u64)?
             defer std.sys.Net.close_quiet(move s1)
@@ -902,7 +902,7 @@ test "explicit PreparedStmt lifecycle, stale epoch/conn rejection, use_database,
 priv struct UserBoom {}
 
 test "tx commit/rollback, rollback failure, tx_with isolation leak guard, and savepoint" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
+    provide { tls.Unaudited, std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
         // tx commit + savepoint commit and rollback.
         {
             let (conn, sfd): (Conn, std.os.Fd) = open_ready_conn(0u64)?
@@ -1010,7 +1010,7 @@ test "tx commit/rollback, rollback failure, tx_with isolation leak guard, and sa
 }
 
 test "check_idle returns true when idle and false (closing Conn) on peer EOF or stray bytes" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
+    provide { tls.Unaudited, std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
         // Idle -> true; peer EOF -> false and closed.
         {
             let (conn, sfd): (Conn, std.os.Fd) = open_ready_conn(0u64)?
@@ -1056,7 +1056,7 @@ priv fn live_read_packet(fd: std.os.Fd) -> RawPacket needs { std.sys.Net } fails
     RawPacket { seq, body }
 }
 
-priv fn tls_srv_drive_open(move hs: tls.io.Handshake, mut poll: std.sys.Poller, mut events: Vec<std.sys.PollEvent>) -> tls.io.Stream needs { std.sys.Net, std.sys.Poll } fails { Error } {
+priv fn tls_srv_drive_open(move hs: tls.io.Handshake, mut poll: std.sys.Poller, mut events: Vec<std.sys.PollEvent>) -> tls.io.Stream needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     loop (cur: tls.io.Handshake = hs) {
         let step: tls.io.Drive = try { cur.advance()? } catch { err => fail map_tls_err(err) }
         match step {
@@ -1081,11 +1081,11 @@ priv fn tls_srv_drive_open(move hs: tls.io.Handshake, mut poll: std.sys.Poller, 
     }
 }
 
-priv fn tls_srv_write(mut t: TlsTransport, data: [u8]) needs { std.sys.Net, std.sys.Poll } fails { Error } {
+priv fn tls_srv_write(mut t: TlsTransport, data: [u8]) needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     tls_write_all(mut t, data)?
 }
 
-priv fn tls_srv_read_packet(mut t: TlsTransport, mut rx: std.bytes.Bytes, mut pos: u64) -> RawPacket needs { std.sys.Net, std.sys.Poll } fails { Error } {
+priv fn tls_srv_read_packet(mut t: TlsTransport, mut rx: std.bytes.Bytes, mut pos: u64) -> RawPacket needs { std.sys.Net, std.sys.Poll, tls.Tls } fails { Error } {
     while rx.len() - pos < 4u64 {
         let n: u64 = tls_read_some(mut t, mut rx)?
         if n == 0u64 { fail Error.Io("eof") }
@@ -1108,7 +1108,7 @@ priv fn tls_srv_read_packet(mut t: TlsTransport, mut rx: std.bytes.Bytes, mut po
 
 test "connect_unix supports caching_sha2_password full auth and rejects Require/VerifyFull" {
     if !(std.os.target() is .Linux | .MacOs) { return }
-    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Unix.Live, std.sys.SystemFs, std.tasks.PoolTasks } {
+    provide { tls.Unaudited, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Unix.Live, std.sys.SystemFs, std.tasks.PoolTasks } {
         let bad_config: Config = base_config(0u64)
         bad_config.sslmode = .Require
         let bad_res: Result<(), Error> = try {
@@ -1181,7 +1181,7 @@ test "connect_unix supports caching_sha2_password full auth and rejects Require/
 }
 
 test "full TLS 1.3 upgrade, seq=2 after SSLRequest, full auth [0x04], and TLS check_idle" {
-    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks } {
+    provide { tls.Unaudited, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks } {
         let listener: std.os.Fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions { backlog: 2 })?
         let port: u16 = try { std.sys.Net.local_port(listener)? } catch {
             err => {
@@ -1220,16 +1220,13 @@ test "full TLS 1.3 upgrade, seq=2 after SSLRequest, full auth [0x04], and TLS ch
                     }
                 }
                 assert ssl_req.seq == 1u8 && ssl_req.body.len() == 32u64
-                let identity_res: Result<tls.TlsServer, Error> = try {
-                    .Ok(test_tls_server()?)
-                } catch { err => .Err(Error.Tls(std.text.show(err))) }
-                let identity: tls.TlsServer = match move identity_res {
-                    .Ok(id) => id,
-                    .Err(err) => {
-                        std.sys.Net.close_quiet(move sfd)
-                        fail err
-                    }
-                }
+                let identity: tls.Server = try {
+                    test_tls_server()?
+                } catch { _ => {
+                    std.sys.Net.close_quiet(move sfd)
+                    fail Error.Tls("tls server setup failed")
+                } }
+                defer tls.Tls.close_server(move identity)
                 let prep: Result<std.sys.Poller, Error> = try {
                     enter_nonblocking(sfd)?
                     .Ok(open_poller_for(sfd.borrow(), std.sys.Interest.of(.Readable).with(.Writable))?)
@@ -1237,13 +1234,11 @@ test "full TLS 1.3 upgrade, seq=2 after SSLRequest, full auth [0x04], and TLS ch
                 let poll: std.sys.Poller = match move prep {
                     .Ok(p) => p,
                     .Err(err) => {
-                        identity.close()
                         std.sys.Net.close_quiet(move sfd)
                         fail err
                     }
                 }
-                let shs: tls.io.Handshake = tls.io.Handshake.server_manual(identity, move sfd, [9u8; 32])
-                identity.close()
+                let shs: tls.io.Handshake = try { tls.io.Handshake.server_manual(identity, move sfd, [9u8; 32])? } catch { err => fail Error.Tls(std.text.show(err)) }
                 let events: Vec<std.sys.PollEvent> = []
                 let stream_res: Result<tls.io.Stream, Error> = try {
                     .Ok(tls_srv_drive_open(move shs, mut poll, mut events)?)
@@ -1322,7 +1317,7 @@ test "full TLS 1.3 upgrade, seq=2 after SSLRequest, full auth [0x04], and TLS ch
 }
 
 test "empty TrustStore fails closed, clear_stmt_cache flushes, and legacy prepare reads EOFs" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Dns.Memory, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
+    provide { tls.Unaudited, std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Dns.Memory, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
         // Empty TrustStore fails Error.Tls.
         {
             let (cfd, sfd): (std.os.Fd, std.os.Fd) = sim_pair()?
@@ -1437,7 +1432,7 @@ test "empty TrustStore fails closed, clear_stmt_cache flushes, and legacy prepar
 }
 
 test "review regressions: schema-change cache clear, savepoint outside tx, deadlock catch, 1615 after metadata, num_params, 1461 eviction, prepare MORE_RESULTS" {
-    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
+    provide { tls.Unaudited, std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sys.Random.Fixed, std.sys.TlsRoots.Empty } {
         // 1. use_database and text USE invalidate cached statements.
         {
             let (conn, sfd): (Conn, std.os.Fd) = open_ready_conn(4u64)?
