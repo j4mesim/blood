@@ -698,6 +698,21 @@ priv service MockMysql {
 priv fn open_gate_chan() -> std.sync.Channel<u8> { std.sync.Channel.new<u8>(1u64) }
 priv fn close_gate_chan(move ch: std.sync.Channel<u8>) { std.sync.Channel.release<u8>(move ch) }
 
+priv fn mock_encode_fd(id: i32) -> std.os.Fd fails { std.sys.IoError } {
+    if id < 0i32 { fail std.sys.io_of(std.os.EBADF, "") }
+    let .Some(fd) = std.os.Fd.virtual(id.to_u32()) else {
+        fail std.sys.io_of(std.os.EBADF, "")
+    }
+    move fd
+}
+
+priv fn mock_decode_fd(fd: std.os.BorrowedFd) -> i32 fails { std.sys.IoError } {
+    let .Some(id) = fd.virtual_id() else {
+        fail std.sys.io_of(std.os.EBADF, "")
+    }
+    id.to_i32()
+}
+
 priv layer MockMysqlNet(): std.sys.Net, MockMysql needs { std.sim.NetCtrl, std.sim.ClockCtrl } fails { std.sys.IoError } {
     let sh: std.sync.Shared<std.sync.Mutex<MockMysqlState>> = mock_open()?
     defer mock_close(move sh)
@@ -707,52 +722,52 @@ priv layer MockMysqlNet(): std.sys.Net, MockMysql needs { std.sim.NetCtrl, std.s
     defer close_gate_chan(move gate_release)
 
     fn socket(family: std.sys.IpFamily, kind: std.sys.SockKind) -> std.os.Fd fails { std.sys.IoError } {
-        std.os.from_raw(std.sim.NetCtrl.socket(family, kind)?)
+        mock_encode_fd(std.sim.NetCtrl.socket(family, kind)?)?
     }
     fn listen(addr: std.sys.SocketAddr, options: std.sys.ListenOptions) -> std.os.Fd fails { std.sys.IoError } {
-        std.os.from_raw(std.sim.NetCtrl.listen(addr, options)?)
+        mock_encode_fd(std.sim.NetCtrl.listen(addr, options)?)?
     }
     fn accept(listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } {
-        std.os.from_raw(std.sim.NetCtrl.accept(listener.borrow().raw_fd(), false, std.sim.ClockCtrl.peek_ns(), false)?)
+        mock_encode_fd(std.sim.NetCtrl.accept(mock_decode_fd(listener.borrow())?, false, std.sim.ClockCtrl.peek_ns(), false)?)?
     }
     fn accept_nonblocking(listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } {
-        std.os.from_raw(std.sim.NetCtrl.accept(listener.borrow().raw_fd(), true, std.sim.ClockCtrl.peek_ns(), false)?)
+        mock_encode_fd(std.sim.NetCtrl.accept(mock_decode_fd(listener.borrow())?, true, std.sim.ClockCtrl.peek_ns(), false)?)?
     }
     fn connect(addr: std.sys.SocketAddr, _timeout: Option<std.os.Timespec>) -> std.os.Fd fails { std.sys.IoError } {
         let now: u64 = std.sim.ClockCtrl.peek_ns()
         let cfd: i32 = std.sim.NetCtrl.connect(addr, now, false)?
         mock_accept_if_listener(sh, addr, cfd, now)?
-        std.os.from_raw(cfd)
+        mock_encode_fd(cfd)?
     }
     fn connect_start(addr: std.sys.SocketAddr) -> std.os.TcpConnectStart fails { std.sys.IoError } {
         let now: u64 = std.sim.ClockCtrl.peek_ns()
         let (cfd, connected): (i32, bool) = std.sim.NetCtrl.connect_start(addr, now, false, 0u64)?
         if connected {
             mock_accept_if_listener(sh, addr, cfd, now)?
-            std.os.TcpConnectStart.Connected { fd: std.os.from_raw(cfd) }
+            std.os.TcpConnectStart.Connected { fd: mock_encode_fd(cfd)? }
         } else {
-            std.os.TcpConnectStart.InProgress { fd: std.os.from_raw(cfd) }
+            std.os.TcpConnectStart.InProgress { fd: mock_encode_fd(cfd)? }
         }
     }
     fn connect_finish(fd: std.os.Fd) fails { std.sys.IoError } {
-        std.sim.NetCtrl.connect_finish(fd.borrow().raw_fd(), std.sim.ClockCtrl.peek_ns())?
+        std.sim.NetCtrl.connect_finish(mock_decode_fd(fd.borrow())?, std.sim.ClockCtrl.peek_ns())?
     }
     fn set_nonblocking(fd: std.os.Fd, on: bool) fails { std.sys.IoError } {
-        std.sim.NetCtrl.set_nonblocking(fd.borrow().raw_fd(), on)?
+        std.sim.NetCtrl.set_nonblocking(mock_decode_fd(fd.borrow())?, on)?
     }
     fn local_port(fd: std.os.Fd) -> u16 fails { std.sys.IoError } {
-        std.sim.NetCtrl.local_port(fd.borrow().raw_fd())?
+        std.sim.NetCtrl.local_port(mock_decode_fd(fd.borrow())?)?
     }
     fn send(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
         let now: u64 = std.sim.ClockCtrl.peek_ns()
-        let _ = std.sim.NetCtrl.send_chunk(fd.borrow().raw_fd(), std.slice.to_vec(bytes), now, std.sim.NetDecision {})?
-        mock_drive(sh, gate_entered, gate_release, fd.borrow().raw_fd())
+        let _ = std.sim.NetCtrl.send_chunk(mock_decode_fd(fd.borrow())?, std.slice.to_vec(bytes), now, std.sim.NetDecision {})?
+        mock_drive(sh, gate_entered, gate_release, mock_decode_fd(fd.borrow())?)
     }
     fn send_from(fd: std.os.Fd, tx: std.bytes.Bytes, from: u64) -> u64 fails { std.sys.IoError } {
         if from >= tx.len() { return 0u64 }
         let now: u64 = std.sim.ClockCtrl.peek_ns()
-        let n: u64 = std.sim.NetCtrl.send_chunk(fd.borrow().raw_fd(), std.slice.to_vec(tx.view_of()[from..]), now, std.sim.NetDecision {})?
-        mock_drive(sh, gate_entered, gate_release, fd.borrow().raw_fd())
+        let n: u64 = std.sim.NetCtrl.send_chunk(mock_decode_fd(fd.borrow())?, std.slice.to_vec(tx.view_of()[from..]), now, std.sim.NetDecision {})?
+        mock_drive(sh, gate_entered, gate_release, mock_decode_fd(fd.borrow())?)
         n
     }
     fn send_vectored2(fd: std.os.Fd, a: [u8], b: [u8]) -> u64 fails { std.sys.IoError } {
@@ -762,8 +777,8 @@ priv layer MockMysqlNet(): std.sys.Net, MockMysql needs { std.sim.NetCtrl, std.s
         all.push_bytes(a)
         all.push_bytes(b)
         let now: u64 = std.sim.ClockCtrl.peek_ns()
-        let n: u64 = std.sim.NetCtrl.send_chunk(fd.borrow().raw_fd(), all, now, std.sim.NetDecision {})?
-        mock_drive(sh, gate_entered, gate_release, fd.borrow().raw_fd())
+        let n: u64 = std.sim.NetCtrl.send_chunk(mock_decode_fd(fd.borrow())?, all, now, std.sim.NetDecision {})?
+        mock_drive(sh, gate_entered, gate_release, mock_decode_fd(fd.borrow())?)
         n
     }
     fn try_sendfile_os(_fd: std.os.Fd, _file: std.sys.NativeFileFd, _offset: u64, _len: u64) -> Option<u64> fails { std.sys.IoError } {
@@ -773,29 +788,32 @@ priv layer MockMysqlNet(): std.sys.Net, MockMysql needs { std.sim.NetCtrl, std.s
     fn recv_upto(fd: std.os.Fd, mut into: std.bytes.Bytes, spare: u64) -> u64 fails { std.sys.IoError } {
         let now: u64 = std.sim.ClockCtrl.peek_ns()
         let cap: u64 = if spare == 0u64 { 1u64 } else { spare }
-        let got: Vec<u8> = std.sim.NetCtrl.recv_chunk(fd.borrow().raw_fd(), cap, now, std.sim.NetDecision {})?
+        let got: Vec<u8> = std.sim.NetCtrl.recv_chunk(mock_decode_fd(fd.borrow())?, cap, now, std.sim.NetDecision {})?
         if got.len() > 0u64 { into.push_bytes(got.view_of()) }
         got.len()
     }
     fn readable(fd: std.os.Fd) -> u64 fails { std.sys.IoError } {
-        std.sim.NetCtrl.readable(fd.borrow().raw_fd(), std.sim.ClockCtrl.peek_ns())?
+        std.sim.NetCtrl.readable(mock_decode_fd(fd.borrow())?, std.sim.ClockCtrl.peek_ns())?
     }
     fn shutdown_write(fd: std.os.Fd) fails { std.sys.IoError } {
-        std.sim.NetCtrl.shutdown_write(fd.borrow().raw_fd(), std.sim.ClockCtrl.peek_ns(), 0u64)?
+        std.sim.NetCtrl.shutdown_write(mock_decode_fd(fd.borrow())?, std.sim.ClockCtrl.peek_ns(), 0u64)?
     }
     fn bind(fd: std.os.Fd, addr: std.sys.SocketAddr) fails { std.sys.IoError } {
-        std.sim.NetCtrl.bind(fd.borrow().raw_fd(), addr)?
+        std.sim.NetCtrl.bind(mock_decode_fd(fd.borrow())?, addr)?
     }
     fn send_to(fd: std.os.Fd, addr: std.sys.SocketAddr, bytes: [u8]) -> u64 fails { std.sys.IoError } {
-        std.sim.NetCtrl.send_to(fd.borrow().raw_fd(), addr, std.slice.to_vec(bytes), std.sim.ClockCtrl.peek_ns(), std.sim.NetDecision {})?
+        std.sim.NetCtrl.send_to(mock_decode_fd(fd.borrow())?, addr, std.slice.to_vec(bytes), std.sim.ClockCtrl.peek_ns(), std.sim.NetDecision {})?
     }
     fn recv_from(fd: std.os.Fd, mut into: std.bytes.Bytes, max: u64) -> std.sys.DatagramInfo fails { std.sys.IoError } {
-        let (info, payload): (std.sys.DatagramInfo, Vec<u8>) = std.sim.NetCtrl.recv_from(fd.borrow().raw_fd(), max, std.sim.ClockCtrl.peek_ns(), std.sim.NetDecision {})?
+        let (info, payload): (std.sys.DatagramInfo, Vec<u8>) = std.sim.NetCtrl.recv_from(mock_decode_fd(fd.borrow())?, max, std.sim.ClockCtrl.peek_ns(), std.sim.NetDecision {})?
         if payload.len() > 0u64 { into.push_bytes(payload.view_of()) }
         info
     }
     fn close(move fd: std.os.Fd) fails { std.sys.IoError } {
-        let raw: i32 = std.os.into_raw(move fd)
+        let vid = fd.borrow().virtual_id()
+        let _ = std.os.into_raw(move fd)
+        let .Some(id) = vid else { fail std.sys.io_of(std.os.EBADF, "") }
+        let raw: i32 = id.to_i32()
         let now: u64 = std.sim.ClockCtrl.peek_ns()
         let pair_sfd: Option<i32> = std.sync.Shared.with_mutex<MockMysqlState, Option<i32>>(sh, |mut st: MockMysqlState| -> Option<i32> {
             match mock_find_conn(st.conns, raw) {
